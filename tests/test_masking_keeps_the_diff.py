@@ -175,6 +175,47 @@ def test_a_hardcoded_key_under_a_long_name_is_reported_on_its_line():
     assert not any("about unchanged code" in b for b in bodies)
 
 
+class TestTheReviewPromptExplainsItself:
+    """Standing instructions go in the SYSTEM prompt: in the user prompt they
+    took the diffs' room and pushed a four-file PR's fourth file out."""
+
+    def _system(self):
+        import contextlib
+        from unittest.mock import MagicMock, patch
+
+        import app.handlers.pull_request as pr_mod
+        from app.core.config import Config
+        from app.core.confidence import ConfidenceGate
+        from app.handlers.pull_request.errors import SectionUnavailable
+
+        sent = []
+        files = [{"filename": "app/x.py", "status": "modified", "patch": "@@ -1 +1,2 @@\n a\n+b = 1\n"}]
+        with patch.object(pr_mod.router, "ask",
+                          side_effect=lambda s, u, **k: (sent.append(s), ({"files": []}, MagicMock()))[1]), \
+             contextlib.suppress(SectionUnavailable):
+            pr_mod._review_code({"head": {"sha": "s"}}, "o/r", 1, files, "t", Config({}),
+                                ConfidenceGate(None), "", MagicMock())
+        return sent[0]
+
+    def test_it_says_what_the_mask_means(self):
+        assert '`X = "[REDACTED]"` is a credential hardcoded in the code' in self._system()
+
+    def test_it_defines_each_severity(self):
+        system = self._system()
+        for word in ("critical:", "major:", "minor:"):
+            assert word in system
+        assert "at most minor" in system
+
+    def test_the_router_sends_it_unchanged(self):
+        """The router masks and injection-filters the system prompt too; neither
+        may touch these instructions."""
+        from app.ai.router import router as real_router
+        from app.ai.routing_policy import MAX_SYSTEM_CHARS
+        from app.handlers.pull_request.review import _REVIEW_SYSTEM
+
+        assert real_router._sanitize(_REVIEW_SYSTEM, MAX_SYSTEM_CHARS) == _REVIEW_SYSTEM
+
+
 class TestMemoryRedactionToo:
     def test_a_repeated_key_is_masked_in_memory_text(self):
         """On two lines: only the first was reported, so only it was masked."""

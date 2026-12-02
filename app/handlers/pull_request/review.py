@@ -64,6 +64,29 @@ _REVIEW_HEAD = (
     "check whether something is already handled before calling it missing.\n\n"
 )
 
+# Standing instructions, in the system prompt: they are the deployment's, not
+# the PR's, and the user prompt's 8,000 characters are the diffs' room — kept
+# in _REVIEW_HEAD, they pushed the fourth file of an ordinary four-file PR out
+# of the review. They cost ~120 tokens a call.
+_REVIEW_SYSTEM = (
+    "Senior code reviewer. Give precise, actionable feedback. JSON only.\n\n"
+    # Masking happens in this deployment, after the author wrote the code.
+    # Unexplained, `TOKEN = "[REDACTED]"` read as a placeholder (fine) or as
+    # broken syntax (it was called both), and the hardcoded credential it
+    # stands for went unreported.
+    '[REDACTED] marks a credential this deployment masked: `X = "[REDACTED]"` '
+    "is a credential hardcoded in the code, not a placeholder or a syntax error.\n\n"
+    # Severity was undefined, and clean changes drew MAJOR for a zero-length
+    # edge case and for callers the diff does not show (nightly evals,
+    # 2026-11). The bar is impact AND what the shown code makes certain.
+    "Severity: critical: an exploitable security flaw, data loss, or a crash "
+    "on ordinary input. major: wrong behaviour on realistic input, certain "
+    "from the shown code. minor: an edge case on unusual input (empty, zero, "
+    "negative), or a risk that depends on code not shown, such as a renamed "
+    "function's callers (say what to check). What the diff and surrounding "
+    "code cannot confirm is at most minor."
+)
+
 _REVIEW_TAIL = """
 Return JSON with one entry per file:
 {
@@ -401,7 +424,7 @@ def _review_code(pr, repo, pr_number, files, token, config, gate, context, log):
     files_block = "\n\n".join(blocks)
 
     batch, _meta = router.ask(
-        "Senior code reviewer. Give precise, actionable feedback. JSON only.",
+        _REVIEW_SYSTEM,
         f"{_REVIEW_HEAD}{files_block}{context_part}{_REVIEW_TAIL}",
         task=task,
         max_tokens=REVIEW_MAX_TOKENS,

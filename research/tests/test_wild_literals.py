@@ -10,6 +10,7 @@ import string
 from collections import defaultdict
 
 import bench_wild_literals as wl
+import pytest
 
 rng = random.Random(7)
 
@@ -101,6 +102,38 @@ class TestSuppressionDirectives:
     def test_ordinary_words_are_not_directives(self):
         for line in ("allowlist = []", "# ignore this test", "pragma once"):
             assert not wl._DIRECTIVE.search(line), line
+
+
+class TestInterventions:
+    CANON = 'cfg_value = "{}"'
+
+    def _iv(self, line):
+        start = line.index(GHP)
+        return wl.interventions(line, start, GHP, self.CANON.format(GHP))
+
+    def test_follow_changes_only_the_character_after_the_value(self):
+        line = f"client = Github(auth={GHP}), retries=3"
+        follow, lead = self._iv(line)
+        assert follow == f"client = Github(auth={GHP} , retries=3"
+        assert len(follow) == len(line)
+        assert [i for i, (a, b) in enumerate(zip(line, follow, strict=True)) if a != b] == [line.index(GHP) + len(GHP)]
+
+    def test_lead_changes_only_the_text_before_the_value(self):
+        follow, lead = self._iv(f"client = Github(auth={GHP}), retries=3")
+        assert lead == f'cfg_value = "{GHP}), retries=3'
+
+    def test_a_value_ending_its_line_has_no_follow_variant(self):
+        follow, lead = self._iv(f"export GITHUB_TOKEN={GHP}")
+        assert follow is None and lead == f'cfg_value = "{GHP}'
+
+    def test_a_multi_byte_following_character_is_one_change(self):
+        follow, _ = self._iv(f"token: {GHP}…more")
+        assert follow == f"token: {GHP} more"
+
+    def test_a_wrong_offset_is_an_error_not_a_silent_mismatch(self):
+        line = f'x = "{GHP}"'
+        with pytest.raises(ValueError):
+            wl.interventions(line, 0, GHP, self.CANON.format(GHP))
 
 
 class TestAttribution:

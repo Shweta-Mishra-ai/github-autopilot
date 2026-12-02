@@ -13,7 +13,18 @@ betterleaks.toml    v1.10.1   3489c5044d3a6e5abfd17a381e9de188b6f4fdee49f7f44bae
 #   repair/repair_gitleaks.py --release betterleaks-1.9 ...  338 of 466 rules changed (same terminator form)
 #
 # TruffleHog 3.100.1 rebuilt from source (commit 4ef51f69ca6347aaa76a5e64a87eac9c0c909f71,
-# go 1.26.0 per go.mod, GOTOOLCHAIN=auto): unmodified, and with
-# repair/repair_trufflehog.py applied (407 patterns in 346 files of 1,004 ending in a group and \b).
-trufflehog-src      3.100.1   7fb9df0a11f0a85441b09a9743e0cd314ef067d4cb0d81c28d3898bbe2c874c9
-trufflehog-repaired 3.100.1   2e69e712d056a646ef2f92caa8ed2cccd96cf1711db13a2bedfad45d897399fa
+# the commit the v3.100.1 tag names) with the release's own toolchain, read from the
+# build info of the release binary after `upx -d` (the release is UPX-packed):
+# go1.27.4, CGO_ENABLED=0, same dependency list. Built unmodified and with
+# repair/repair_trufflehog.py applied (407 patterns in 346 files of 1,004 ending in a
+# group and \b). The unmodified build gives detections identical to the release on
+# every file of the real-value trees (control and line conditions, 0 files differ).
+#   GOTOOLCHAIN=go1.27.4 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o <out> .
+trufflehog-src      3.100.1   de6b891e7c849dd2792d26d0723cc5e869b48d0e377a130ab028368b5b121001
+trufflehog-repaired 3.100.1   6b3754dee8ad1083c9797c23241e9fd9fbb1e17ade5885f259adeb57dce323b3
+#
+# Superseded: a first build with go1.26.0 (go.mod's go line, GOTOOLCHAIN=auto) and cgo
+# enabled differed from the release on 3 files, all MongoDB detections the release made
+# and that build did not, identically in both conditions; the release is deterministic
+# on these trees (two runs, 0 files differ). Its results are not used.
+#   trufflehog-src (go1.26.0, cgo)  7fb9df0a11f0a85441b09a9743e0cd314ef067d4cb0d81c28d3898bbe2c874c9

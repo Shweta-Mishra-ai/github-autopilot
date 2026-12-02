@@ -10,15 +10,23 @@ WHY THIS EXPERIMENT
   actually occur. This harness asks it directly, at scale.
 
 DESIGN: A METAMORPHIC TEST ON REAL VALUES
-  For each occurrence of a provider-format literal in a public file, three
-  one-line files are scanned:
+  For each occurrence of a provider-format literal in a public file, one-line
+  files are scanned under five conditions:
     control  the battery's canonical line, cfg_value = "<value>", as s<n>.txt
     line     the real line, byte for byte, as s<n>.txt
     file     the real line, byte for byte, under the file's real name
+    follow   the real line with ONE change: the character right after the
+             value replaced by a space (no file when the value ends the line)
+    lead     the real line with ONE change: everything before the value
+             replaced by the canonical line's text before it, cfg_value = "
   `line` and `control` differ only in the text around the value: same value,
   same file name pattern, same tools. A miss on `line` with a detection on
   `control` is therefore caused by the context -- the metamorphic relation
   of the paper, on a value someone wrote rather than one we generated.
+  `follow` and `lead` are interventions that locate the cause inside the
+  context: a miss on `line` that `follow` restores was caused by the one
+  character after the value, which is what a terminator defect predicts; one
+  that only `lead` restores was caused by the text before it.
   `file` against `line` isolates effects of the file's name (path allowlists,
   file-type handling), which are not boundary effects and are reported apart.
 
@@ -52,7 +60,7 @@ Stages (each reads the previous one's output):
   search  -> manifest.jsonl       code search, pinned hits
   fetch   -> files/<blob>          downloads, blob-hash verified
   extract -> occurrences.jsonl     (+ values.jsonl, scratch only)
-  build   -> trees/{control,line,file}
+  build   -> trees/{control,line,file,follow,lead}
   scan    -> scans/<tool>.json     one entry per configured tool/version
   analyse -> stdout (JSON)         the numbers the paper reports
   clean   -> deletes files/, trees/ and values.jsonl
@@ -373,7 +381,7 @@ def stage_extract():
                 e = s + len(v)
                 oid = f"o{len(occ):06d}"
                 seen_key[key] = len(occ)
-                values[oid] = {"value": v, "line": line}
+                values[oid] = {"value": v, "line": line, "start": s}
                 occ.append({
                     "id": oid, "repo": rec["repo"], "commit": rec["commit"],
                     "path": rec["path"], "blob": rec["blob"], "line_no": ln,
@@ -400,7 +408,7 @@ def stage_extract():
 
 
 # ── build ───────────────────────────────────────────────────────────────────
-CONDITIONS = ("control", "line", "file")
+CONDITIONS = ("control", "line", "file", "follow", "lead")
 
 
 def _safe_name(path):
@@ -408,25 +416,49 @@ def _safe_name(path):
     return re.sub(r"[^A-Za-z0-9._-]", "_", name)[:120]
 
 
+def interventions(real, start, value, canonical):
+    """The two one-change variants of a real line: (follow, lead).
+
+    follow: the character right after the value replaced by a space, which
+    every terminator in the study accepts; None when the value ends the line,
+    where there is no character to change. lead: the text before the value
+    replaced by the canonical line's text before it, the rest kept byte for
+    byte. Each keeps the value and changes one side of it, so a detection a
+    variant restores locates the cause of a miss on that side."""
+    end = start + len(value)
+    if real[start:end] != value:  # not an assert: it must hold under python -O too
+        raise ValueError("the value is not at its recorded offset")
+    follow = real[:end] + " " + real[end + 1:] if end < len(real) else None
+    lead = canonical[:canonical.index(value)] + real[start:]
+    return follow, lead
+
+
 def stage_build():
     for c in CONDITIONS:
         shutil.rmtree(_p("trees", c), ignore_errors=True)
         os.makedirs(_p("trees", c))
     occ = {json.loads(line)["id"]: json.loads(line) for line in open(_p("occurrences.jsonl"))}
+    n_follow = 0
     for line in open(_p("values.jsonl")):
         rec = json.loads(line)
         oid, v, real = rec["id"], rec["value"], rec["line"]
         n = int(oid[1:])
         sid = f"s{n:07d}"
-        with open(_p("trees", "control", f"{sid}.txt"), "w", newline="") as fh:
-            fh.write(gl.PREFIX_CONTEXTS["canonical"]("cfg_value", v) + "\n")
-        with open(_p("trees", "line", f"{sid}.txt"), "w", newline="") as fh:
-            fh.write(real + "\n")
+        canonical = gl.PREFIX_CONTEXTS["canonical"]("cfg_value", v)
+        follow, lead = interventions(real, rec["start"], v, canonical)
+        texts = {"control": canonical, "line": real, "follow": follow, "lead": lead}
+        for c, text in texts.items():
+            if text is None:
+                continue
+            with open(_p("trees", c, f"{sid}.txt"), "w", newline="") as fh:
+                fh.write(text + "\n")
+        n_follow += follow is not None
         d = _p("trees", "file", sid)
         os.makedirs(d)
         with open(os.path.join(d, _safe_name(occ[oid]["path"])), "w", newline="") as fh:
             fh.write(real + "\n")
-    print(f"built {len(occ)} occurrences x {len(CONDITIONS)} conditions", file=sys.stderr)
+    print(f"built {len(occ)} occurrences x {len(CONDITIONS)} conditions "
+          f"({n_follow} with a character after the value)", file=sys.stderr)
 
 
 # ── scan ────────────────────────────────────────────────────────────────────
@@ -708,16 +740,24 @@ def stage_analyse():
            "n_repositories": len({o["repo"] for o in occ}),
            "n_providers": len({p for o in occ for p in o["providers"]}),
            "follow_classes": dict(Counter(o["follow"] for o in occ).most_common()),
-           "share_follow_rejected_by_gitleaks_terminator": round(
+           # The character classes Gitleaks 8.21.2's terminator group accepts;
+           # later tables differ in '|' and in escape sequences (see the paper).
+           "share_follow_outside_gitleaks_8_21_2_terminator": round(
                sum(o["follow"] not in GITLEAKS_ACCEPTED for o in occ) / len(occ), 4),
            "share_test_or_doc_path": round(sum(o["test_or_doc_path"] for o in occ) / len(occ), 4),
            "last_char_hyphen": sum(o["last_char"] == "-" for o in occ),
            "tools": {}}
+    scans = {}
     for fn in sorted(os.listdir(_p("scans"))):
-        if not fn.endswith(".json") or fn.startswith("_"):
-            continue
-        name = fn[:-5]
-        res = json.load(open(_p("scans", fn)))
+        if fn.endswith(".json") and not fn.startswith("_"):
+            scans[fn[:-5]] = json.load(open(_p("scans", fn)))
+    # A source build stands in for its release only if the two agree.
+    out["build_vs_release"] = {
+        name: {c: sum(set(res.get(c, {}).get(sid, [])) != set(scans[name[:-4]].get(c, {}).get(sid, []))
+                      for sid in by_sid)
+               for c in CONDITIONS}
+        for name, res in scans.items() if name.endswith("-src") and name[:-4] in scans}
+    for name, res in scans.items():
         kind = res["kind"]
         rows = []
         for sid, o in by_sid.items():
@@ -728,7 +768,11 @@ def stage_analyse():
                          "hyphen": o["last_char"] == "-",
                          "test_or_doc_path": o["test_or_doc_path"],
                          "line": int(detected(o, kind, res["line"].get(sid, []))),
-                         "file": int(detected(o, kind, res["file"].get(sid, [])))})
+                         "file": int(detected(o, kind, res["file"].get(sid, []))),
+                         # None: the value ends its line; there is no character to change.
+                         "follow_edit": (None if o["follow"] == "EOL" else
+                                         int(detected(o, kind, res.get("follow", {}).get(sid, [])))),
+                         "lead_swap": int(detected(o, kind, res.get("lead", {}).get(sid, [])))})
         n_cov = len(rows)
         miss = [r for r in rows if not r["line"]]
         by_follow = {}
@@ -742,6 +786,23 @@ def stage_analyse():
         for r in rows:
             r["miss"] = 1 - r["line"]
         hy = [r for r in rows if r["hyphen"]]
+        # Where the cause of each context miss lies. The one-character edit
+        # is tried first: a miss it restores was caused by the character
+        # after the value, whatever the text before it is.
+        cause = Counter()
+        restored_by_class = defaultdict(lambda: [0, 0])  # follow class -> [misses, restored]
+        for r in miss:
+            if r["follow_edit"] is None:
+                cause["value_ends_line" + ("_lead_restores" if r["lead_swap"] else "")] += 1
+            elif r["follow_edit"]:
+                cause["following_character"] += 1
+            elif r["lead_swap"]:
+                cause["text_before_value"] += 1
+            else:
+                cause["neither_side_alone"] += 1
+            if r["follow_edit"] is not None:
+                restored_by_class[r["follow"]][0] += 1
+                restored_by_class[r["follow"]][1] += r["follow_edit"]
         out["tools"][name] = {
             "kind": kind,
             "covered_in_control": n_cov,
@@ -756,6 +817,19 @@ def stage_analyse():
                              "rate": round(sum(r["miss"] for r in rej) / len(rej), 4) if rej else None,
                              "cluster95": _cluster_ci(rej, "miss") if len(rej) > 1 else None}},
             "hyphen_terminated": {"n": len(hy), "misses": sum(r["miss"] for r in hy)},
+            "outside_test_or_doc_paths": {
+                "n": sum(not r["test_or_doc_path"] for r in rows),
+                "context_misses": sum(r["miss"] for r in rows if not r["test_or_doc_path"])},
+            "cause_of_context_misses": dict(cause),
+            "follow_edit_by_class": {k: {"misses": m, "restored_by_edit": s}
+                                     for k, (m, s) in sorted(restored_by_class.items(),
+                                                             key=lambda kv: -kv[1][0])},
+            # The interventions must not themselves cost a detection: on a
+            # line the tool detects, changing one side should change nothing.
+            "intervention_side_effects": {
+                "follow_edit_loses_a_line_detection": sum(
+                    r["line"] and r["follow_edit"] == 0 for r in rows),
+                "lead_swap_loses_a_line_detection": sum(r["line"] and not r["lead_swap"] for r in rows)},
             "file_name_effect": {"line_detected": sum(r["line"] for r in rows),
                                  "file_detected": sum(r["file"] for r in rows),
                                  "lost_by_file_name": sum(r["line"] and not r["file"] for r in rows),

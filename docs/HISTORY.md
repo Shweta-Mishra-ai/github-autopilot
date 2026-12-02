@@ -59,8 +59,13 @@ release point is the merge of the PR that set the version (`pyproject.toml`
 5.0.0 at `b9a003f`; 7.2.0 in `pyproject.toml` and `app/__init__.py` at
 `0b9fbfd`). The tags are created by `scripts/publish-history-tags.sh`.
 
-Everything on `main` after `53eb6d9` is unreleased: it is listed under
-*Unreleased* in the [CHANGELOG](../CHANGELOG.md).
+Everything on `main` after `53eb6d9` is **7.3.0**: the CHANGELOG lists it
+under *V7.3.0*, and the version is set in every manifest by the commit
+`chore(release): v7.3.0`. Once that commit is on `main`, tag the merge commit:
+
+```
+git tag -a v7.3.0 -m "v7.3.0" <merge commit> && git push origin v7.3.0
+```
 
 **3.0.2 has two tags and two GitHub Releases.** `V3.0.2` carries the original
 release (2026-03-16, hand-written notes). `v3.0.2` points at the same commit

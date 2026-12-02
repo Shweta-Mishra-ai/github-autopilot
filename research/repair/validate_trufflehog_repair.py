@@ -132,6 +132,9 @@ def part_b():
     totals = {n: 0 for n in BINARIES}
     unstable = {n: 0 for n in BINARIES}
     changes = {"added": [], "removed": []}
+    # The repair is measured against the source build, so the source build
+    # must be the release on real code too, finding for finding.
+    release_vs_source = {"release_only": 0, "source_only": 0}
     dump = []
     n_files = n_lines = 0
     try:
@@ -150,6 +153,9 @@ def part_b():
                 stable[name] = s
                 totals[name] += sum(s.values())
                 unstable[name] += sum((u - s).values())
+            if "release" in stable:
+                release_vs_source["release_only"] += sum((stable["release"] - stable["source"]).values())
+                release_vs_source["source_only"] += sum((stable["source"] - stable["release"]).values())
             for kind, diff in (("added", stable["repaired"] - stable["source"]),
                                ("removed", stable["source"] - stable["repaired"])):
                 for (f, rule, raw), n in sorted(diff.items()):
@@ -184,6 +190,7 @@ def part_b():
                 "by_detector": dict(Counter(r["detector"] for r in rows).most_common())}
     return {"n_projects": len(rw.CORPUS), "n_files": n_files, "n_lines": n_lines,
             "totals_stable": totals, "unstable": unstable,
+            "release_vs_source": release_vs_source,
             "added": summary(changes["added"]), "removed": summary(changes["removed"]),
             "added_findings": changes["added"], "removed_findings": changes["removed"]}
 

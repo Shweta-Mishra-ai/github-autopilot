@@ -262,7 +262,39 @@ Table~\ref{tab:prevalence} counts, for each scanner and context, the label-match
 \section{RQ3: The Current Releases}
 \label{sec:rq3}
 
-\PENDING{RQ3 text after the current-release battery}
+The battery was built from the tables of the versions in Table~\ref{tab:tools}'s ``Studied'' column. We regenerated it from the published seeded code---\nm{cur.files} files, the same types, samples and contexts---and ran it unchanged through the releases current on 2 December 2026 and through Betterleaks, whose table Kingfisher imports (Table~\ref{tab:current}). A type that a newer table added is not measured, since it was never in the battery.
+
+\begin{table}[t]
+\caption{The battery on the studied versions, on the current releases, and on the current releases repaired (\S\ref{sec:rq4}). Label-matched types a context defeats entirely; the hyphen rows count types whose generated format admits a final hyphen.}
+\label{tab:current}
+\small
+\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{@{}lrrrrrrrr@{}}
+\toprule
+ & \multicolumn{3}{c}{Gitleaks} & \multicolumn{2}{c}{Betterleaks} & \multicolumn{2}{c}{Kingfisher} & \\
+ & 8.21.2 & 8.30.1 & +R1P & 1.10.1 & +R1P & 2.11.1 & 2.20.0 & \\
+\midrule
+label-matched types & \nm{lm.GL} & \nm{GLc.lm} & \nm{GLcR.lm} & \nm{BLc.lm} & \nm{BLcR.lm} & \nm{lm.KF} & \nm{KFc.lm} & \\
+call argument, \chr{)} & \nm{prev.GL.in_parens} & \nm{GLc.in_parens} & \nm{GLcR.in_parens} & \nm{BLc.in_parens} & \nm{BLcR.in_parens} & \nm{prev.KF.in_parens} & \nm{KFc.in_parens} & \\
+query string, \chr{\&} & \nm{prev.GL.url_query_amp} & \nm{GLc.url_query_amp} & \nm{GLcR.url_query_amp} & \nm{BLc.url_query_amp} & \nm{BLcR.url_query_amp} & \nm{prev.KF.url_query_amp} & \nm{KFc.url_query_amp} & \\
+keyword argument, \chr{,} & \nm{prev.GL.trailing_comma} & \nm{GLc.trailing_comma} & \nm{GLcR.trailing_comma} & \nm{BLc.trailing_comma} & \nm{BLcR.trailing_comma} & \nm{prev.KF.trailing_comma} & \nm{KFc.trailing_comma} & \\
+\midrule
+ & \multicolumn{3}{c}{TruffleHog} & & & & & \\
+ & 3.82.13 & 3.100.1 & +R & & & & & \\
+\cmidrule(r){1-4}
+label-matched types & \nm{lm.TH} & \nm{THc.lm} & \nm{THcR.lm} & & & & & \\
+trailing hyphen & \nm{prev.TH.trailing_hyphen} / \nm{prev.TH.trailing_hyphen.of} & \nm{THc.trailing_hyphen} / \nm{THc.trailing_hyphen.of} & \nm{THcR.trailing_hyphen} / \nm{THcR.trailing_hyphen.of} & & & & & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Every defect persists.} A trailing \chr{)} defeats \nm{GLc.in_parens} of Gitleaks~8.30.1's \nm{GLc.lm} label-matched types (interval \nm{GLc.in_parens.ci}), \nm{BLc.in_parens} of Betterleaks~1.10.1's \nm{BLc.lm} and \nm{KFc.in_parens} of Kingfisher~2.20.0's \nm{KFc.lm}; a trailing hyphen defeats \nm{THc.trailing_hyphen} of the \nm{THc.trailing_hyphen.of} applicable types in TruffleHog~3.100.1. Between 8.21.2 and 8.30.1 Gitleaks corrected the group's syntax and added escaped line breaks, but left out the same source-code delimiters. It also rewrote its two Hugging Face rules, whose bespoke boundaries had rejected a following newline, into the common form: that fixed the newline failure and gave them the common form's defect. Nosey Parker (0.24.0) and detect-secrets (1.5.0) have had no release since the studied versions.
+
+\textbf{Upstream drift is visible, and the battery separates it from the defect.} Two TruffleHog detectors, ApiMetrics and Atlassian~v1, had final classes that admitted a hyphen in 3.82.13 (\verb|[a-bA-Z0-9\S]|, \verb|[a-zA-Z-0-9]|) and admit only letters and digits in 3.100.1. Their hyphen-ending samples, generated from the old classes, are no longer credentials by the new rules, so those two misses are correct; they are the only two the repair of \S\ref{sec:rq4} leaves.
+
+\begin{quote}
+\textbf{Answer to RQ3.} Both defect classes persist in the current release of every affected scanner at the scale measured on the studied versions, including the table Kingfisher imports.
+\end{quote}
 
 % ════════════════════════════════════════════════════════════════════════
 \section{RQ4: Repairs}
@@ -284,7 +316,11 @@ Table~\ref{tab:prevalence} counts, for each scanner and context, the label-match
 \section{Related Work}
 \label{sec:related}
 
-\PENDING{related work}
+\textbf{Secret detection.} Meli et al.\ measured credential leakage on GitHub at scale~\cite{meli2019}. Basak et al.\ studied how developers manage secrets~\cite{basak2022}, built a benchmark of real secrets~\cite{basak2023secretbench}, and compared detection tools on it~\cite{basak2023comparative}; Li et al.\ evaluated detectors on Android applications~\cite{li2025android}, and Saha et al.\ reduced false positives with learned classifiers~\cite{saha2020}. These studies compare tools on credentials collected from the field, so the value and its surroundings vary together and the tool is the treatment. We hold the value fixed and make the context the treatment---across a whole rule table with generated values, and in a paired design on real ones---so that a change in outcome is attributable to the boundary. We know of no prior study that varies a credential's context systematically, judges it at the rule level, or reports the two defect classes of \S\ref{sec:rq1}.
+
+\textbf{Testing regular expressions.} Regular expressions are thinly tested: in 1{,}225 Java projects, Wang and Stolee found most regular expressions untested and the tested ones exercised by a median of two inputs~\cite{wang2018tested}. In 356 merged fixes of regular-expression bugs, overly constrained patterns outnumbered overly relaxed ones about three to one, and half of the fixes changed no test~\cite{wang2022demystifying}. Test generators target faults in the language a regular expression accepts: EGRET derives test strings from an expression's structure to expose errors in it~\cite{larson2016egret}, and MutRex generates strings that distinguish an expression from mutants modelling a developer's mistakes~\cite{arcaini2017mutrex}. Our setting differs in three ways. The defect lies in what a rule demands of the text \emph{outside} the credential, which no string of the rule's language exposes by itself: the test input is a pair of credential and context. The oracle needs no specification of the intended language, because the rule's own secret group declares it and a metamorphic relation over contexts decides the outcome. And the unit under test is a table of hundreds of rules run through a scanner's whole pipeline---prefilters, allowlists, entropy filters---as a black box, where the defect turns out to be a convention of the table rather than a mistake in one rule. Davis et al.\ showed that regular expressions are reused across languages despite semantic differences~\cite{davis2019lingua} and that findings about them generalize poorly across languages~\cite{davis2019generalizability}; Kingfisher's import of Betterleaks' table is reuse of this kind, and the terminator defect survived the translation intact. Regular expressions are pervasive in code~\cite{chapman2016}, and developers report finding them hard to write and to reason about~\cite{michael2019}; an anchoring construct that takes effect only at the join between a credential and its context is a case in point.
+
+\textbf{Metamorphic and mutation testing.} Metamorphic testing checks relations between the outputs of related inputs where no oracle exists for any single one~\cite{chen2018metamorphic,segura2016}. Our relations transform the context of a credential and preserve the property of being one; the real-value test adds a paired design and one-change interventions that turn a violated relation into a located cause. Mutation testing perturbs a program to assess a test suite~\cite{jia2011}; boundary mutation perturbs the surroundings of an input to assess a rule table. Generating inputs from a formal description relates to grammar-based fuzzing~\cite{godefroid2008} and property-based testing~\cite{claessen2000}; here the description is the detector's own expression, so every generated value is in scope by construction.
 
 \section{Conclusion}
 \label{sec:conclusion}

@@ -13,7 +13,7 @@ See [docs/MIGRATING.md](docs/MIGRATING.md).
 
 ---
 
-### Unreleased
+### V7.3.0 — 2026-12-02
 
 **Credentials sent to the model provider, and the diffs around them garbled**
 - The mask applied before a diff leaves for a cloud model replaced every 16+ character run on a line the secret scanner flagged — the diff's `+` and the variable name went with the value. `+PAYMENT_API_TOKEN = "…"` reached the model as `[REDACTED] = "[REDACTED]"`; the model called it a syntax error (nightly eval, 2026-11-27), and grounding, which parses the same masked patch, read the line as unchanged code, so the true hardcoded-token finding was published as "about unchanged code". Any name of 15+ characters did this; the end-to-end test passed only because its name, `OPENROUTER_KEY`, is 14.

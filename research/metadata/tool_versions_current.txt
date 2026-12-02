@@ -1,0 +1,19 @@
+# Releases current on 2026-12-02, measured by benchmarks/bench_wild_literals.py.
+# version, SHA-256 of the extracted binary actually used, and where it came from.
+gitleaks      8.30.1    88f91962aa2f93ac6ab281d553b9e125f5197bbbce38f9f2437f7299c32e5509  github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+betterleaks   1.10.1    506082605cad984abd6ecf979a5f00fd6d701bc3ab2104a6029b1d068b3e320c  github.com/betterleaks/betterleaks/releases/download/v1.10.1/betterleaks_1.10.1_linux_x64.tar.gz
+trufflehog    3.100.1   f871f3dddc9c19e70c567e142f4a9794fedba07bdc726edb74bef59fd0feeb25  github.com/trufflesecurity/trufflehog/releases/download/v3.100.1/trufflehog_3.100.1_linux_amd64.tar.gz
+kingfisher    2.20.0    dcf380b765773cd2d6fa25d0ce5c51bfd7b4236bbfa9de83e981e15d17da7f63  github.com/mongodb/kingfisher/releases/download/v2.20.0/kingfisher-linux-x64.tgz
+#
+# Rule tables of those releases (the binaries' built-in configurations; checked
+# equal on the pilot corpus), and the repairs generated from them:
+gitleaks.toml       v8.30.1   e163e53b9e7e8a8511e77271e2b323ed057759542a6d988258afe3a1fa329caf
+betterleaks.toml    v1.10.1   3489c5044d3a6e5abfd17a381e9de188b6f4fdee49f7f44bae89e2f8932464fa
+#   repair/repair_gitleaks.py --release 8.30 ...           150 of 222 rules changed
+#   repair/repair_gitleaks.py --release betterleaks-1.9 ...  338 of 466 rules changed (same terminator form)
+#
+# TruffleHog 3.100.1 rebuilt from source (commit 4ef51f69ca6347aaa76a5e64a87eac9c0c909f71,
+# go 1.26.0 per go.mod, GOTOOLCHAIN=auto): unmodified, and with
+# repair/repair_trufflehog.py applied (407 patterns in 346 files of 1,004 ending in a group and \b).
+trufflehog-src      3.100.1   7fb9df0a11f0a85441b09a9743e0cd314ef067d4cb0d81c28d3898bbe2c874c9
+trufflehog-repaired 3.100.1   2e69e712d056a646ef2f92caa8ed2cccd96cf1711db13a2bedfad45d897399fa

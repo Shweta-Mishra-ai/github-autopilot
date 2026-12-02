@@ -1,0 +1,732 @@
+"""
+bench_wild_literals.py — the boundary defects on real credential values, in
+the contexts real code puts them.
+
+WHY THIS EXPERIMENT
+  Every boundary result in the paper is measured on generated values, and the
+  real-code part (bench_realworld_multilang.py, Part B) found 80 provider-
+  prefixed literals in 9.87 million lines, 3 of them in a context Gitleaks
+  rejects. That cannot say whether the defects matter for credentials that
+  actually occur. This harness asks it directly, at scale.
+
+DESIGN: A METAMORPHIC TEST ON REAL VALUES
+  For each occurrence of a provider-format literal in a public file, three
+  one-line files are scanned:
+    control  the battery's canonical line, cfg_value = "<value>", as s<n>.txt
+    line     the real line, byte for byte, as s<n>.txt
+    file     the real line, byte for byte, under the file's real name
+  `line` and `control` differ only in the text around the value: same value,
+  same file name pattern, same tools. A miss on `line` with a detection on
+  `control` is therefore caused by the context -- the metamorphic relation
+  of the paper, on a value someone wrote rather than one we generated.
+  `file` against `line` isolates effects of the file's name (path allowlists,
+  file-type handling), which are not boundary effects and are reported apart.
+
+ORACLE
+  A detection is a rule that names the value's provider (label matching,
+  bench_multitool.label_matches over the types the value matches). Generic
+  rules (Gitleaks generic-api-key, Nosey Parker np.generic.*) name no provider
+  and never count, exactly as in the battery.
+
+CORPUS (purposive, stated)
+  GitHub code search for the distinctive literal prefixes of the battery's
+  prefix types (bench_realworld_multilang.literal_prefixes over the 1,238
+  battery types), at most PAGES_PER_PREFIX pages of 100 files each. Every hit
+  is pinned by the commit in its URL, downloaded from that commit, and checked
+  against its git blob hash. Files are selected BECAUSE they hold such a
+  literal: this measures how scanners treat literals that occur, not how often
+  code holds one.
+  Excluded: private-key types and prefixes (we do not fetch private keys for a
+  boundary study), lines over MAX_LINE characters (minified or data), files
+  over 1 MiB, non-UTF-8 files, and lines holding two literals of one provider
+  (a per-file oracle cannot tell which one was found; counted).
+
+ETHICS
+  Values are never written to results, logged, verified against a provider or
+  used. The downloaded files and the trees built from them live outside the
+  repository (WILD_ROOT) and are deleted with `clean`. Results hold, per
+  occurrence: provider, types, context class and outcomes -- no value and no
+  hash of one.
+
+Stages (each reads the previous one's output):
+  search  -> manifest.jsonl       code search, pinned hits
+  fetch   -> files/<blob>          downloads, blob-hash verified
+  extract -> occurrences.jsonl     (+ values.jsonl, scratch only)
+  build   -> trees/{control,line,file}
+  scan    -> scans/<tool>.json     one entry per configured tool/version
+  analyse -> stdout (JSON)         the numbers the paper reports
+  clean   -> deletes files/, trees/ and values.jsonl
+Run: python bench_wild_literals.py <stage>
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import random
+import re
+import shutil
+import subprocess
+import sys
+import time
+import tomllib
+from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import quote
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bench_gitleaks_fulltable as gl  # noqa: E402
+import bench_multitool as bm  # noqa: E402
+import bench_realworld_multilang as rw  # noqa: E402
+import bench_threetool_expanded as tt  # noqa: E402
+
+logging.disable(logging.CRITICAL)
+
+WILD = os.environ.get("WILD_ROOT", os.path.join(gl._ROOT, "wild"))
+MULTITOOL = os.environ.get(
+    "MULTITOOL_RESULTS", os.path.join(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))), "results", "multitool_bench.json"))
+PAGES_PER_PREFIX = int(os.environ.get("PAGES_PER_PREFIX", "2"))
+SEARCH_INTERVAL_S = 6.5  # code search allows 10 requests a minute
+MAX_LINE = 2000
+MAX_BYTES = 1 << 20
+SEED = 20261202
+
+# Prefixes too generic to search for: they occur in almost every file.
+NOT_SEARCHED = {"https://", "http", "ftp", "ldap", "amqp", "mongodb", "jdbc:",
+                "sk-", "xox", "eyJ", "EAA", "API-", "api-", "BSA", "cio", "dt0",
+                "fm1", "fc-", "ext_", "sc_", "sl.", "v1.0-", "pat.", "sat.",
+                "A3T", "https://hooks"}
+PRIVATE_KEY_PREFIXES = ("LS0tLS1CRUdJTi", "AGE-SECRET-KEY")
+
+
+def _p(*parts):
+    return os.path.join(WILD, *parts)
+
+
+# ── the types ───────────────────────────────────────────────────────────────
+def all_types():
+    cfg = tomllib.loads(open(gl.GITLEAKS_TOML, "rb").read().decode())
+    th, _ = tt.types_trufflehog(tt.TRUFFLEHOG_SRC)
+    glt = [t for t in tt.types_gitleaks(cfg) if t["id"] != f"GL:{gl.GENERIC}"]
+    npt, _ = bm.types_from_rust_rules(
+        "NP", bm.load_noseyparker_rules(bm.NOSEYPARKER_RULES), bm._skip_np)
+    kft, _ = bm.types_from_rust_rules(
+        "KF", bm.load_kingfisher_rules(bm.KINGFISHER_RULES), bm._skip_kf)
+    return glt + th + tt.types_autopilot() + npt + kft
+
+
+def anchor_types():
+    """The battery's prefix types (not keyword-anchored, not private keys)
+    that start with a literal of at least three characters."""
+    per_type = json.load(open(MULTITOOL))["per_type"]
+    out = []
+    for t in all_types():
+        if t["kw_pattern"] or t["id"] not in per_type:
+            continue
+        if re.search(r"(?i)private[ -]?key", t["id"]):
+            continue
+        # A type that names no provider (KF:betterleaks.generic-credential-uri)
+        # can never be label-matched, so no outcome on it could be judged.
+        if per_type[t["id"]]["provider"] == "generic":
+            continue
+        pres = [p for p in rw.literal_prefixes(t["secret"])
+                if not p.startswith(PRIVATE_KEY_PREFIXES)]
+        if not pres:
+            continue
+        out.append({"id": t["id"], "prefixes": pres,
+                    "provider": per_type[t["id"]]["provider"],
+                    "search": re.compile(r"(?<![A-Za-z0-9_])(" + t["secret"] + r")", re.ASCII)})
+    return out
+
+
+def search_prefixes(anchors):
+    pres = sorted({p for a in anchors for p in a["prefixes"]})
+    pres = [p for p in pres if p not in NOT_SEARCHED
+            and (len(p) >= 4 or p in ("hf_", "r8_", "SG."))]
+    only = os.environ.get("ONLY_PREFIXES")  # a pilot run: comma-separated
+    return [p for p in pres if p in only.split(",")] if only else pres
+
+
+# ── search ──────────────────────────────────────────────────────────────────
+def _gh_search(prefix, page):
+    for attempt in range(6):
+        p = subprocess.run(
+            ["gh", "api", "-X", "GET", "search/code", "-f", f'q="{prefix}"',
+             "-f", "per_page=100", "-f", f"page={page}"],
+            capture_output=True, text=True, timeout=120)
+        if p.returncode == 0:
+            return json.loads(p.stdout)
+        err = (p.stderr + p.stdout).lower()
+        if "rate limit" in err or "abuse" in err or "403" in err or "secondary" in err:
+            time.sleep(60 * (attempt + 1))
+            continue
+        if "422" in err or "cannot be searched" in err:
+            return {"items": [], "total_count": 0, "error": "422"}
+        time.sleep(10)
+    return {"items": [], "total_count": 0, "error": "gave up after retries"}
+
+
+_BLOB_URL = re.compile(r"https://github\.com/([^/]+/[^/]+)/blob/([0-9a-f]{40})/(.+)")
+
+
+def stage_search():
+    os.makedirs(WILD, exist_ok=True)
+    out = _p("manifest.jsonl")
+    done = set()
+    if os.path.exists(out):
+        done = {json.loads(line)["query"] for line in open(out)}
+    seen = set()
+    if os.path.exists(out):
+        seen = {json.loads(line)["blob"] for line in open(out)}
+    log = open(_p("search_log.jsonl"), "a")
+    prefixes = search_prefixes(anchor_types())
+    print(f"{len(prefixes)} prefixes to search", file=sys.stderr)
+    # A second round can fetch later pages for the prefixes the first one
+    # found productive (PAGE_START=2 ONLY_PREFIXES=...).
+    page_start = int(os.environ.get("PAGE_START", "1"))
+    with open(out, "a") as fh:
+        for prefix in prefixes:
+            for page in range(page_start, PAGES_PER_PREFIX + 1):
+                q = f"{prefix}#{page}"
+                if q in done:
+                    continue
+                res = _gh_search(prefix, page)
+                time.sleep(SEARCH_INTERVAL_S)
+                items = res.get("items", [])
+                log.write(json.dumps({"prefix": prefix, "page": page,
+                                      "total_count": res.get("total_count"),
+                                      "returned": len(items),
+                                      "error": res.get("error")}) + "\n")
+                log.flush()
+                new = 0
+                for it in items:
+                    m = _BLOB_URL.match(it.get("html_url", ""))
+                    if not m or it["sha"] in seen:
+                        continue
+                    seen.add(it["sha"])
+                    new += 1
+                    fh.write(json.dumps({"query": q, "prefix": prefix,
+                                         "repo": m.group(1), "commit": m.group(2),
+                                         "path": m.group(3), "blob": it["sha"]}) + "\n")
+                fh.flush()
+                print(f"{prefix} p{page}: {len(items)} returned, {new} new "
+                      f"(total_count {res.get('total_count')})", file=sys.stderr)
+                if len(items) < 100:
+                    break
+
+
+# ── fetch ───────────────────────────────────────────────────────────────────
+def _git_blob_sha(data: bytes) -> str:
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def _fetch_one(rec):
+    import requests
+
+    path = _p("files", rec["blob"])
+    if os.path.exists(path):
+        return "cached"
+    url = (f"https://raw.githubusercontent.com/{rec['repo']}/{rec['commit']}/"
+           f"{quote(rec['path'], safe='/')}")
+    for attempt in range(4):
+        try:
+            r = requests.get(url, timeout=60)
+        except requests.RequestException:
+            time.sleep(2 ** attempt)
+            continue
+        if r.status_code == 200:
+            data = r.content
+            if len(data) > MAX_BYTES:
+                return "too_large"
+            if _git_blob_sha(data) != rec["blob"]:
+                return "hash_mismatch"
+            with open(path + ".part", "wb") as fh:
+                fh.write(data)
+            os.replace(path + ".part", path)
+            return "ok"
+        if r.status_code in (404, 451):
+            return f"http_{r.status_code}"
+        time.sleep(2 ** attempt)
+    return "failed"
+
+
+def stage_fetch():
+    os.makedirs(_p("files"), exist_ok=True)
+    recs = [json.loads(line) for line in open(_p("manifest.jsonl"))]
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        outcomes = list(ex.map(_fetch_one, recs))
+    status = Counter(outcomes)
+    with open(_p("fetch_status.json"), "w") as fh:
+        json.dump({"n_manifest": len(recs), "status": dict(status),
+                   "per_blob": {r["blob"]: o for r, o in zip(recs, outcomes, strict=True)}},
+                  fh)
+    print(json.dumps(dict(status)), file=sys.stderr)
+
+
+# ── extract ─────────────────────────────────────────────────────────────────
+def follow_class(ch):
+    return rw.follow_class(ch)
+
+
+_TEST_PATH = re.compile(r"(?i)(^|/)(tests?|spec|specs|__tests__|fixtures?|testdata|"
+                        r"examples?|samples?|docs?|demo)(/|$)|(^|/)test_|_test\.|\.md$|"
+                        r"README|\.example|\.sample|\.template")
+
+
+def stage_extract():
+    anchors = anchor_types()
+    by_prefix = defaultdict(list)
+    for a in anchors:
+        for p in a["prefixes"]:
+            by_prefix[p].append(a)
+    prefix_re = re.compile("|".join(re.escape(p) for p in sorted(by_prefix, key=len, reverse=True)))
+    status = json.load(open(_p("fetch_status.json")))["per_blob"]
+    recs = [json.loads(line) for line in open(_p("manifest.jsonl"))]
+    occ, values = [], {}
+    seen_key = {}
+    skipped = Counter()
+    for rec in recs:
+        if status.get(rec["blob"]) not in ("ok", "cached"):
+            skipped["not_fetched"] += 1
+            continue
+        raw = open(_p("files", rec["blob"]), "rb").read()
+        if b"\0" in raw[:8192]:
+            skipped["binary"] += 1
+            continue
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            skipped["not_utf8"] += 1
+            continue
+        for ln, line in enumerate(text.split("\n"), 1):
+            line = line[:-1] if line.endswith("\r") else line
+            if not prefix_re.search(line):
+                continue
+            if len(line) > MAX_LINE:
+                skipped["long_line"] += 1
+                continue
+            found = defaultdict(lambda: ["", []])  # start -> [longest value, types]
+            for p in {m.group(0) for m in prefix_re.finditer(line)}:
+                for a in by_prefix[p]:
+                    for m in a["search"].finditer(line):
+                        s, v = m.start(1), m.group(1)
+                        cur = found[s]
+                        if len(v) > len(cur[0]):
+                            cur[0] = v
+                        if a["id"] not in cur[1]:
+                            cur[1].append(a["id"])
+            if not found:
+                continue
+            provs = Counter()
+            per_start = []
+            for s, (v, tids) in sorted(found.items()):
+                prov = sorted({a["provider"] for a in anchors if a["id"] in tids})
+                per_start.append((s, v, sorted(tids), prov))
+                for pv in prov:
+                    provs[pv] += 1
+            for s, v, tids, prov in per_start:
+                e = s + len(v)
+                # Followed by a letter or digit, the match is the start of a
+                # longer token (AKIA + 16 inside a base64 blob), not a
+                # credential written as one.
+                if e < len(line) and line[e].isascii() and line[e].isalnum():
+                    skipped["followed_by_alnum"] += 1
+                    continue
+                if any(provs[pv] > 1 for pv in prov):
+                    skipped["two_literals_one_provider"] += 1
+                    continue
+                key = (v, line)
+                if key in seen_key:
+                    o = occ[seen_key[key]]
+                    o["n_copies"] += 1
+                    o["_repos"].add(rec["repo"])
+                    continue
+                e = s + len(v)
+                oid = f"o{len(occ):06d}"
+                seen_key[key] = len(occ)
+                values[oid] = {"value": v, "line": line}
+                occ.append({
+                    "id": oid, "repo": rec["repo"], "commit": rec["commit"],
+                    "path": rec["path"], "blob": rec["blob"], "line_no": ln,
+                    "query_prefix": rec["prefix"], "types": tids, "providers": prov,
+                    "follow": follow_class(line[e] if e < len(line) else ""),
+                    "precede": follow_class(line[s - 1] if s > 0 else ""),
+                    "last_char": v[-1], "length": len(v),
+                    "test_or_doc_path": bool(_TEST_PATH.search(rec["path"])),
+                    "n_copies": 1, "_repos": {rec["repo"]},
+                })
+    for o in occ:
+        o["n_repos"] = len(o.pop("_repos"))
+    with open(_p("occurrences.jsonl"), "w") as fh:
+        for o in occ:
+            fh.write(json.dumps(o) + "\n")
+    with open(_p("values.jsonl"), "w") as fh:  # scratch only: never published
+        for oid, rec in values.items():
+            fh.write(json.dumps({"id": oid, **rec}) + "\n")
+    with open(_p("extract_status.json"), "w") as fh:
+        json.dump({"n_occurrences": len(occ), "skipped": dict(skipped),
+                   "n_files_with_occurrence": len({o["blob"] for o in occ})}, fh)
+    print(json.dumps({"occurrences": len(occ), "skipped": dict(skipped)}), file=sys.stderr)
+
+
+# ── build ───────────────────────────────────────────────────────────────────
+CONDITIONS = ("control", "line", "file")
+
+
+def _safe_name(path):
+    name = os.path.basename(path) or "file"
+    return re.sub(r"[^A-Za-z0-9._-]", "_", name)[:120]
+
+
+def stage_build():
+    for c in CONDITIONS:
+        shutil.rmtree(_p("trees", c), ignore_errors=True)
+        os.makedirs(_p("trees", c))
+    occ = {json.loads(line)["id"]: json.loads(line) for line in open(_p("occurrences.jsonl"))}
+    for line in open(_p("values.jsonl")):
+        rec = json.loads(line)
+        oid, v, real = rec["id"], rec["value"], rec["line"]
+        n = int(oid[1:])
+        sid = f"s{n:07d}"
+        with open(_p("trees", "control", f"{sid}.txt"), "w", newline="") as fh:
+            fh.write(gl.PREFIX_CONTEXTS["canonical"]("cfg_value", v) + "\n")
+        with open(_p("trees", "line", f"{sid}.txt"), "w", newline="") as fh:
+            fh.write(real + "\n")
+        d = _p("trees", "file", sid)
+        os.makedirs(d)
+        with open(os.path.join(d, _safe_name(occ[oid]["path"])), "w", newline="") as fh:
+            fh.write(real + "\n")
+    print(f"built {len(occ)} occurrences x {len(CONDITIONS)} conditions", file=sys.stderr)
+
+
+# ── scan ────────────────────────────────────────────────────────────────────
+_SID_ANY = re.compile(r"(?:^|/)(s\d{7})(?:\.txt$|/)")
+
+
+def _sid_of(path):
+    m = _SID_ANY.search(path or "")
+    return m.group(1) if m else None
+
+
+def _files(tree):
+    for root, _dirs, files in os.walk(tree):
+        for f in files:
+            yield os.path.join(root, f)
+
+
+def run_autopilot(tree, subject, condition):
+    """The subject's scanner, in a subprocess so two versions never share one
+    import of `app`."""
+    paths = {}
+    occ = {}
+    if condition == "file":
+        for line in open(_p("occurrences.jsonl")):
+            o = json.loads(line)
+            occ[f"s{int(o['id'][1:]):07d}"] = o["path"]
+    for fp in _files(tree):
+        sid = _sid_of(fp)
+        if sid:
+            paths[sid] = (fp, occ.get(sid, "app/settings.py"))
+    job = _p("scans", f"_ap_job_{os.getpid()}.json")
+    json.dump(paths, open(job, "w"))
+    code = (
+        "import json,sys,logging; logging.disable(logging.CRITICAL)\n"
+        f"sys.path.insert(0, {subject!r})\n"
+        "from app.security.enhanced_secrets import scan_diff\n"
+        f"paths = json.load(open({job!r}))\n"
+        "out = {}\n"
+        "for sid, (fp, rel) in paths.items():\n"
+        "    text = open(fp, encoding='utf-8', newline='').read()\n"
+        "    diff = ''.join('+' + ln + '\\n' for ln in text.split('\\n')[:-1])\n"
+        "    out[sid] = sorted({f.pattern_name for f in scan_diff(diff, file_path=rel)})\n"
+        "print(json.dumps(out))\n")
+    p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    os.remove(job)
+    return {k: set(v) for k, v in json.loads(p.stdout).items()}
+
+
+def run_gitleaks(tree, binary, config=None, subcommand="detect"):
+    rep = _p("scans", f"_gl_{os.getpid()}.json")
+    if subcommand == "detect":
+        cmd = [binary, "detect", "--source", tree, "--no-git"]
+    else:
+        cmd = [binary, subcommand, tree]
+    cmd += ["--report-format", "json", "--report-path", rep, "--no-banner",
+            "--log-level", "error"] + (["--config", config] if config else [])
+    subprocess.run(cmd, capture_output=True, timeout=14400)
+    out = defaultdict(set)
+    for f in json.load(open(rep)) or []:
+        sid = _sid_of(f.get("File", ""))
+        if sid:
+            out[sid].add(f.get("RuleID", "?"))
+    os.remove(rep)
+    return out
+
+
+def run_trufflehog(tree, binary, runs=3):
+    results = []
+    for _ in range(runs):
+        p = subprocess.run([binary, "filesystem", tree, "--json", "--no-verification",
+                            "--no-update"], capture_output=True, text=True, timeout=14400)
+        out = defaultdict(set)
+        for line in p.stdout.splitlines():
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            if "DetectorName" not in rec:
+                continue
+            fp = rec.get("SourceMetadata", {}).get("Data", {}).get("Filesystem", {}).get("file", "")
+            sid = _sid_of(fp)
+            if sid:
+                out[sid].add(rec["DetectorName"])
+        results.append(out)
+    keys = set().union(*results)
+    stable = {k: set.intersection(*(r.get(k, set()) for r in results)) for k in keys}
+    unstable = sum(len(set.union(*(r.get(k, set()) for r in results)) - stable[k]) for k in keys)
+    return stable, unstable
+
+
+def run_noseyparker(tree, binary):
+    ds = _p("scans", f"_np_{os.getpid()}.ds")
+    shutil.rmtree(ds, ignore_errors=True)
+    subprocess.run([binary, "scan", "--datastore", ds, tree, "-q"],
+                   capture_output=True, check=True, timeout=14400)
+    p = subprocess.run([binary, "report", "--datastore", ds, "--format", "jsonl",
+                        "--max-matches=0", "--max-provenance=0", "--suppress-redundant=false"],
+                       capture_output=True, text=True, check=True, timeout=14400)
+    out = defaultdict(set)
+    for line in p.stdout.splitlines():
+        if not line.strip():
+            continue
+        rec = json.loads(line)
+        for m in rec["matches"]:
+            for prov in m["provenance"]:
+                sid = _sid_of(prov.get("path"))
+                if sid:
+                    out[sid].add(m["rule_text_id"])
+    shutil.rmtree(ds, ignore_errors=True)
+    return out
+
+
+def run_kingfisher(tree, binary):
+    p = subprocess.run([binary, "scan", tree, "--format", "jsonl", "--no-validate",
+                        "--no-dedup", "--no-update-check", "-q"],
+                       capture_output=True, text=True, timeout=14400)
+    out = defaultdict(set)
+    for line in p.stdout.splitlines():
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if "finding" not in rec:
+            continue
+        sid = _sid_of(rec["finding"].get("path"))
+        if sid:
+            out[sid].add(rec["rule"]["id"])
+    return out, p.returncode, p.stderr[-500:]
+
+
+def run_detectsecrets(tree, binary):
+    p = subprocess.run([binary, "scan", "--all-files", "--no-verify", "."], cwd=tree,
+                       capture_output=True, text=True, check=True, timeout=14400)
+    out = defaultdict(set)
+    for fn, recs in json.loads(p.stdout)["results"].items():
+        sid = _sid_of(fn)
+        if sid:
+            out[sid].update(r["type"] for r in recs)
+    return out
+
+
+def tool_configs():
+    """Each scanner configuration measured: (name, kind, run). Studied
+    versions are the battery's; current ones are the releases of 2026-12-02."""
+    b = os.environ.get("WILD_BIN", os.path.join(gl._ROOT, "bin"))
+    cfgs = {
+        "autopilot@38b2013": ("autopilot", lambda t, c: run_autopilot(
+            t, os.environ["SUBJECT_REPO"], c)),
+        "gitleaks@8.21.2": ("gitleaks", lambda t, c: run_gitleaks(
+            t, f"{b}/gitleaks-8.21.2", gl.GITLEAKS_TOML)),
+        "trufflehog@3.82.13": ("trufflehog", lambda t, c: run_trufflehog(
+            t, f"{b}/trufflehog-3.82.13")[0]),
+        "noseyparker@0.24.0": ("noseyparker", lambda t, c: run_noseyparker(
+            t, f"{b}/noseyparker-0.24.0")),
+        "kingfisher@2.11.1": ("kingfisher", lambda t, c: run_kingfisher(
+            t, f"{b}/kingfisher-2.11.1")[0]),
+        "detectsecrets@1.5.0": ("detectsecrets", lambda t, c: run_detectsecrets(
+            t, os.environ.get("DETECT_SECRETS", "detect-secrets"))),
+        "gitleaks@8.30.1": ("gitleaks", lambda t, c: run_gitleaks(
+            t, f"{b}/gitleaks-8.30.1", None, "dir")),
+        "betterleaks@1.10.1": ("gitleaks", lambda t, c: run_gitleaks(
+            t, f"{b}/betterleaks-1.10.1", None, "dir")),
+        "trufflehog@3.100.1": ("trufflehog", lambda t, c: run_trufflehog(
+            t, f"{b}/trufflehog-3.100.1")[0]),
+        "kingfisher@2.20.0": ("kingfisher", lambda t, c: run_kingfisher(
+            t, f"{b}/kingfisher-2.20.0")[0]),
+    }
+    if os.environ.get("SUBJECT_REPO_CURRENT"):
+        cfgs["autopilot@current"] = ("autopilot", lambda t, c: run_autopilot(
+            t, os.environ["SUBJECT_REPO_CURRENT"], c))
+    for name, path in (("gitleaks@8.21.2+R1P", "GL_R1P_CONFIG"),
+                       ("gitleaks@8.30.1+R", "GL830_R_CONFIG"),
+                       ("betterleaks@1.10.1+R", "BL_R_CONFIG")):
+        if os.environ.get(path):
+            binary = {"gitleaks@8.21.2+R1P": "gitleaks-8.21.2",
+                      "gitleaks@8.30.1+R": "gitleaks-8.30.1",
+                      "betterleaks@1.10.1+R": "betterleaks-1.10.1"}[name]
+            sub = "detect" if name.startswith("gitleaks@8.21") else "dir"
+            cfgs[name] = ("gitleaks", lambda t, c, binary=binary, path=path, sub=sub:
+                          run_gitleaks(t, f"{b}/{binary}", os.environ[path], sub))
+    for name, var in (("trufflehog@3.82.13+R", "TH_R_BIN"), ("trufflehog@3.100.1+R", "TH100_R_BIN")):
+        if os.environ.get(var):
+            cfgs[name] = ("trufflehog", lambda t, c, var=var: run_trufflehog(t, os.environ[var])[0])
+    return cfgs
+
+
+def stage_scan(only=None):
+    os.makedirs(_p("scans"), exist_ok=True)
+    for name, (kind, run) in tool_configs().items():
+        if only and name not in only:
+            continue
+        out_path = _p("scans", f"{name}.json")
+        if os.path.exists(out_path):
+            print(f"{name}: cached", file=sys.stderr)
+            continue
+        res, wall = {"kind": kind}, {}
+        for c in CONDITIONS:
+            t0 = time.perf_counter()
+            found = run(_p("trees", c), c)
+            wall[c] = round(time.perf_counter() - t0, 1)
+            res[c] = {sid: sorted(rules) for sid, rules in found.items() if rules}
+        res["wall_s"] = wall
+        json.dump(res, open(out_path, "w"))
+        print(f"{name}: " + ", ".join(f"{c} {len(res[c])} files with findings ({wall[c]}s)"
+                                      for c in CONDITIONS), file=sys.stderr)
+
+
+# ── analyse ─────────────────────────────────────────────────────────────────
+def _kind_label(kind):
+    return "gitleaks" if kind == "gitleaks" else kind
+
+
+def detected(o, kind, rules):
+    """A rule naming the occurrence's provider fired."""
+    tool = _kind_label(kind)
+    return any(bm.label_matches(tid, tool, r) for tid in o["types"] for r in rules)
+
+
+def _wilson(k, n, z=1.96):
+    if not n:
+        return None
+    p = k / n
+    d = 1 + z * z / n
+    c = p + z * z / (2 * n)
+    h = z * ((p * (1 - p) / n + z * z / (4 * n * n)) ** 0.5)
+    return [round((c - h) / d, 4), round((c + h) / d, 4)]
+
+
+def _cluster_ci(rows, key, n_boot=2000):
+    """95% percentile interval of a rate, resampling repositories."""
+    by_repo = defaultdict(list)
+    for r in rows:
+        by_repo[r["repo"]].append(r[key])
+    repos = list(by_repo)
+    if len(repos) < 2:
+        return None
+    rng = random.Random(SEED)
+    stats = []
+    for _ in range(n_boot):
+        pick = [by_repo[rng.choice(repos)] for _ in repos]
+        n = sum(len(x) for x in pick)
+        stats.append(sum(sum(x) for x in pick) / n)
+    stats.sort()
+    return [round(stats[int(0.025 * n_boot)], 4), round(stats[int(0.975 * n_boot)], 4)]
+
+
+GITLEAKS_ACCEPTED = rw.GITLEAKS_ACCEPTED  # EOL, quote, whitespace, ';', '|'
+
+
+def stage_analyse():
+    occ = [json.loads(line) for line in open(_p("occurrences.jsonl"))]
+    by_sid = {f"s{int(o['id'][1:]):07d}": o for o in occ}
+    out = {"design": __doc__.strip().splitlines()[0],
+           "n_occurrences": len(occ),
+           "n_files": len({o["blob"] for o in occ}),
+           "n_repositories": len({o["repo"] for o in occ}),
+           "n_providers": len({p for o in occ for p in o["providers"]}),
+           "follow_classes": dict(Counter(o["follow"] for o in occ).most_common()),
+           "share_follow_rejected_by_gitleaks_terminator": round(
+               sum(o["follow"] not in GITLEAKS_ACCEPTED for o in occ) / len(occ), 4),
+           "share_test_or_doc_path": round(sum(o["test_or_doc_path"] for o in occ) / len(occ), 4),
+           "last_char_hyphen": sum(o["last_char"] == "-" for o in occ),
+           "tools": {}}
+    for fn in sorted(os.listdir(_p("scans"))):
+        if not fn.endswith(".json") or fn.startswith("_"):
+            continue
+        name = fn[:-5]
+        res = json.load(open(_p("scans", fn)))
+        kind = res["kind"]
+        rows = []
+        for sid, o in by_sid.items():
+            ctl = detected(o, kind, res["control"].get(sid, []))
+            if not ctl:
+                continue
+            rows.append({"repo": o["repo"], "follow": o["follow"],
+                         "hyphen": o["last_char"] == "-",
+                         "test_or_doc_path": o["test_or_doc_path"],
+                         "line": int(detected(o, kind, res["line"].get(sid, []))),
+                         "file": int(detected(o, kind, res["file"].get(sid, [])))})
+        n_cov = len(rows)
+        miss = [r for r in rows if not r["line"]]
+        by_follow = {}
+        for cls, n in Counter(r["follow"] for r in rows).most_common():
+            sub = [r for r in rows if r["follow"] == cls]
+            k = sum(1 - r["line"] for r in sub)
+            by_follow[cls] = {"n": n, "context_misses": k, "rate": round(k / n, 4),
+                              "wilson95": _wilson(k, n)}
+        acc = [r for r in rows if r["follow"] in GITLEAKS_ACCEPTED]
+        rej = [r for r in rows if r["follow"] not in GITLEAKS_ACCEPTED]
+        for r in rows:
+            r["miss"] = 1 - r["line"]
+        hy = [r for r in rows if r["hyphen"]]
+        out["tools"][name] = {
+            "kind": kind,
+            "covered_in_control": n_cov,
+            "context_misses": len(miss),
+            "context_miss_rate": round(len(miss) / n_cov, 4) if n_cov else None,
+            "context_miss_rate_cluster95": _cluster_ci(rows, "miss") if n_cov else None,
+            "by_follow": by_follow,
+            "terminator_split": {
+                "accepted": {"n": len(acc), "misses": sum(r["miss"] for r in acc),
+                             "rate": round(sum(r["miss"] for r in acc) / len(acc), 4) if acc else None},
+                "rejected": {"n": len(rej), "misses": sum(r["miss"] for r in rej),
+                             "rate": round(sum(r["miss"] for r in rej) / len(rej), 4) if rej else None,
+                             "cluster95": _cluster_ci(rej, "miss") if len(rej) > 1 else None}},
+            "hyphen_terminated": {"n": len(hy), "misses": sum(r["miss"] for r in hy)},
+            "file_name_effect": {"line_detected": sum(r["line"] for r in rows),
+                                 "file_detected": sum(r["file"] for r in rows),
+                                 "lost_by_file_name": sum(r["line"] and not r["file"] for r in rows),
+                                 "gained_by_file_name": sum(r["file"] and not r["line"] for r in rows)},
+            "wall_s": res.get("wall_s"),
+        }
+    print(json.dumps(out, indent=2))
+
+
+def stage_clean():
+    for d in ("files", "trees"):
+        shutil.rmtree(_p(d), ignore_errors=True)
+    for f in ("values.jsonl",):
+        if os.path.exists(_p(f)):
+            os.remove(_p(f))
+
+
+if __name__ == "__main__":
+    stage = sys.argv[1] if len(sys.argv) > 1 else ""
+    fns = {"search": stage_search, "fetch": stage_fetch, "extract": stage_extract,
+           "build": stage_build, "analyse": stage_analyse, "clean": stage_clean,
+           "scan": lambda: stage_scan(sys.argv[2:] or None)}
+    if stage not in fns:
+        sys.exit(__doc__)
+    fns[stage]()

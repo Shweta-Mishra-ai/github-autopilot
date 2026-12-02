@@ -524,10 +524,25 @@ class TestTheWholeSuiteAgainstAModelThatFindsNothing:
         stats = summarize(results)
         ok, detail = gate(stats, 0.7)
         assert not ok, f"a model that finds nothing passed: {detail}"
-        assert stats["by_kind"]["detect"] < 0.2, stats
+        # What the MODEL detected: a case passed only on a deterministic
+        # rule's finding (review.rule_checks) is the rule's, not the model's.
+        detect = [r for r in results if r.kind == "detect"]
+        by_model = [r for r in detect if r.passed and r.model_only_passed is not False]
+        assert len(by_model) / len(detect) < 0.2, stats
 
         review = {r.case_id: r for r in results if r.case_id.startswith("review-")}
         assert not review["review-off-by-one-page"].passed, "passed on its summary, no finding"
+
+        # The planted missing timeout is found by a rule even when the model
+        # finds nothing — and the model-only score says the model did not.
+        timeout = review["review-request-without-timeout"]
+        assert timeout.passed and timeout.model_only_passed is False
+        assert stats["found_only_by_rules"] == ["review-request-without-timeout"]
+        assert stats["review_model_only"]["detect"] == 0.0, stats
+        # No rule fires on a clean case: restraint holds without the model.
+        assert all(r.passed for r in review.values() if r.kind == "restraint"), [
+            r.case_id for r in review.values() if r.kind == "restraint" and not r.passed
+        ]
 
 
 class TestGateNeedsBothKinds:

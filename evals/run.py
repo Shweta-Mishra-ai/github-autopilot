@@ -299,6 +299,8 @@ def run_review_cases() -> tuple[list, list]:
 
         cfg, gate, elog = _real_collaborators()
         findings: list[str] = []
+        # The same, without the deterministic rules' findings and text.
+        model_view: dict[str, str] = {}
         files = [{"filename": case["filename"], "patch": case["patch"]}]
         pr = {"head": {"sha": "eval0000"}}
 
@@ -322,6 +324,7 @@ def run_review_cases() -> tuple[list, list]:
             elog=elog,
             captured=captured,
             findings=findings,
+            model_view=model_view,
             _contents=_contents,
         ):
             # _review_code RETURNS the review; its own docstring says "This
@@ -357,6 +360,22 @@ def run_review_cases() -> tuple[list, list]:
             findings[:] = [c.get("body", "") for c in inline or []] + [
                 line for line in (markdown or "").splitlines() if line.startswith("- **")
             ]
+            from app.handlers.pull_request.rule_checks import RULE_LABEL
+
+            # The model's findings carry their own severity marker, so the
+            # per-file heading ("### `f` — 1 major") is dropped from this
+            # view: it also counts the rules' findings.
+            model_findings = [f for f in findings if RULE_LABEL not in f]
+            model_view["findings"] = "\n".join(model_findings)
+            model_view["output"] = "\n".join(
+                [
+                    line
+                    for line in (markdown or "").splitlines()
+                    if not line.startswith("### ") and RULE_LABEL not in line
+                ]
+                + model_findings
+                + [c for c in captured if RULE_LABEL not in c]
+            )
             return "\n".join(p for p in parts if p)
 
         output = _attempt(_run, case, results)
@@ -368,8 +387,13 @@ def run_review_cases() -> tuple[list, list]:
             continue
 
         result = score_output(output, case, findings="\n".join(findings))
+        result.model_only_passed = score_output(
+            model_view.get("output", ""), case, findings=model_view.get("findings", "")
+        ).passed
         results.append(result)
         _print_case(result)
+        if result.passed and not result.model_only_passed:
+            print("         (passed on a rule-based finding; the model alone did not)")
         if not result.passed:
             # What the reviewer actually said, as the gap cases already print:
             # two review cases failed on both live runs of PR #117, and the

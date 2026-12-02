@@ -43,6 +43,11 @@ class CaseResult:
     # "detect": a planted bug or a real gap must be found. "restraint": a
     # clean change must not be flagged. Gated separately — see summarize().
     kind: str = ""
+    # Review cases only: the same case scored on the MODEL's findings alone,
+    # without the deterministic rules' (review.rule_checks). The gate reads
+    # `passed` — what a user is shown — but a rule covering for the model
+    # must not hide that the model itself got worse. None: not scored so.
+    model_only_passed: bool | None = None
 
 
 def score_output(
@@ -140,13 +145,25 @@ def summarize(results: list[CaseResult]) -> dict:
     for kind in sorted({r.kind for r in results}):
         group = [r for r in results if r.kind == kind]
         by_kind[kind] = round(sum(1 for r in group if r.passed) / len(group), 3)
-    return {
+    stats = {
         "cases": len(results),
         "mean_score": round(sum(r.score for r in results) / len(results), 3),
         "pass_rate": round(sum(1 for r in results if r.passed) / len(results), 3),
         "by_kind": by_kind,
         "failed_cases": [r.case_id for r in results if not r.passed],
     }
+    # Reported, not gated: what the model found without the rules' help.
+    scored = [r for r in results if r.model_only_passed is not None]
+    if scored:
+        model_only = {}
+        for kind in sorted({r.kind for r in scored}):
+            group = [r for r in scored if r.kind == kind]
+            model_only[kind] = round(sum(1 for r in group if r.model_only_passed) / len(group), 3)
+        stats["review_model_only"] = model_only
+        stats["found_only_by_rules"] = [
+            r.case_id for r in scored if r.passed and not r.model_only_passed
+        ]
+    return stats
 
 
 def gate(stats: dict, threshold: float) -> tuple[bool, str]:

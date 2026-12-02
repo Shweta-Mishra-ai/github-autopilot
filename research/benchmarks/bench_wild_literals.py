@@ -348,6 +348,11 @@ def stage_extract():
     recs = [json.loads(line) for line in open(_p("manifest.jsonl"))]
     occ, values = [], {}
     seen_key = {}
+    # Occurrences of one value share an arbitrary group number (order of first
+    # appearance): a documentation example copied into a hundred repositories
+    # is one value, and results can say so without holding the value or a
+    # hash of it.
+    group_of = {}
     skipped = Counter()
     for rec in recs:
         if status.get(rec["blob"]) not in ("ok", "cached"):
@@ -390,6 +395,7 @@ def stage_extract():
                     "precede": follow_class(line[s - 1] if s > 0 else ""),
                     "last_char": v[-1], "length": len(v),
                     "test_or_doc_path": bool(_TEST_PATH.search(rec["path"])),
+                    "value_group": group_of.setdefault(v, len(group_of)),
                     "suppression_directive": bool(_DIRECTIVE.search(line)),
                     "n_copies": 1, "_repos": {rec["repo"]},
                 })
@@ -728,6 +734,18 @@ def _cluster_ci(rows, key, n_boot=2000):
 GITLEAKS_ACCEPTED = rw.GITLEAKS_ACCEPTED  # EOL, quote, whitespace, ';', '|'
 
 
+def _final_hyphen_share(occ):
+    with open(MULTITOOL) as fh:
+        pt = json.load(fh)["per_type"]
+    adm = [o for o in occ
+           if any("trailing_hyphen" in pt.get(t, {}).get("final_char_applicable", ()) for t in o["types"])]
+    k = sum(o["last_char"] == "-" for o in adm)
+    groups = {o.get("value_group", o["id"]): o["last_char"] == "-" for o in adm}
+    return {"occurrences": len(adm), "ending_in_hyphen": k,
+            "share": round(k / len(adm), 4) if adm else None, "wilson95": _wilson(k, len(adm)),
+            "distinct_values": len(groups), "distinct_values_ending_in_hyphen": sum(groups.values())}
+
+
 def stage_analyse():
     occ = [json.loads(line) for line in open(_p("occurrences.jsonl"))]
     n_directive = sum(o.get("suppression_directive", False) for o in occ)
@@ -739,6 +757,7 @@ def stage_analyse():
            "n_files": len({o["blob"] for o in occ}),
            "n_repositories": len({o["repo"] for o in occ}),
            "n_providers": len({p for o in occ for p in o["providers"]}),
+           "n_distinct_values": len({o.get("value_group", o["id"]) for o in occ}),
            "follow_classes": dict(Counter(o["follow"] for o in occ).most_common()),
            # The character classes Gitleaks 8.21.2's terminator group accepts;
            # later tables differ in '|' and in escape sequences (see the paper).
@@ -746,6 +765,11 @@ def stage_analyse():
                sum(o["follow"] not in GITLEAKS_ACCEPTED for o in occ) / len(occ), 4),
            "share_test_or_doc_path": round(sum(o["test_or_doc_path"] for o in occ) / len(occ), 4),
            "last_char_hyphen": sum(o["last_char"] == "-" for o in occ),
+           # The battery assumed a uniform final character (1 in 64 for a
+           # 64-symbol tail). Measured here on real values instead: among
+           # occurrences of a type whose format admits a final hyphen, the
+           # share that end in one.
+           "final_hyphen_where_admitted": _final_hyphen_share(occ),
            "tools": {}}
     scans = {}
     for fn in sorted(os.listdir(_p("scans"))):
@@ -765,6 +789,8 @@ def stage_analyse():
             if not ctl:
                 continue
             rows.append({"repo": o["repo"], "follow": o["follow"],
+                         "providers": o["providers"],
+                         "value_group": o.get("value_group", o["id"]),
                          "hyphen": o["last_char"] == "-",
                          "test_or_doc_path": o["test_or_doc_path"],
                          "line": int(detected(o, kind, res["line"].get(sid, []))),
@@ -803,8 +829,28 @@ def stage_analyse():
             if r["follow_edit"] is not None:
                 restored_by_class[r["follow"]][0] += 1
                 restored_by_class[r["follow"]][1] += r["follow_edit"]
+        # Which providers the misses come from, and how sure the causal
+        # share is when values from one repository are not independent.
+        miss_prov = Counter(p for r in miss for p in r["providers"])
+        cov_prov = Counter(p for r in rows for p in r["providers"])
+        editable = [r for r in miss if r["follow_edit"] is not None]
+        for r in editable:
+            r["restored"] = r["follow_edit"]
         out["tools"][name] = {
             "kind": kind,
+            # Each value counted once: covered in control is a property of the
+            # value alone, and a value has a context miss if any of its lines does.
+            "distinct_values": {"covered": len({r["value_group"] for r in rows}),
+                                "with_context_miss": len({r["value_group"] for r in miss}),
+                                "with_context_miss_outside_test_paths": len(
+                                    {r["value_group"] for r in miss if not r["test_or_doc_path"]})},
+            "context_misses_by_provider": {p: {"misses": k, "covered": cov_prov[p]}
+                                           for p, k in miss_prov.most_common(10)},
+            "follow_edit_restored_share": (
+                {"n": len(editable), "restored": sum(r["restored"] for r in editable),
+                 "share": round(sum(r["restored"] for r in editable) / len(editable), 4),
+                 "cluster95": _cluster_ci(editable, "restored") if len(editable) > 1 else None}
+                if editable else None),
             "covered_in_control": n_cov,
             "context_misses": len(miss),
             "context_miss_rate": round(len(miss) / n_cov, 4) if n_cov else None,

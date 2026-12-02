@@ -311,7 +311,13 @@ trailing hyphen & \nm{prev.TH.trailing_hyphen} / \nm{prev.TH.trailing_hyphen.of}
 \section{Threats to Validity}
 \label{sec:threats}
 
-\PENDING{threats}
+\textbf{Construct validity.} Generated credentials are valid by the rule, not by the provider; RQ2 exists because of that gap, and answers it on real values. Whether those values are live credentials is unknown by design: we never use or verify one. The question is how a scanner treats a value of a provider's format in the line where someone wrote it, and that does not depend on whether the provider would still accept it. Detection is judged by label matching on provider names; in the paired design an error in it affects both conditions of a comparison and cannot create a context effect, but it can move a value in or out of a scanner's covered set. A miss in a real line could be intended---a scanner may deliberately ignore a line it judges to be a test---and two controls bound this: lines carrying a suppression directive are excluded, and the file name, through which path-based allowlists act, is the same in \ctx{control} and \ctx{line} and varied only in \ctx{file}.
+
+\textbf{Internal validity.} Defects in our own harnesses were found throughout, each by a number that looked wrong, and each is fixed with a regression test in the package: among them a line splitter that broke JSON records on Unicode separators (a crash for one scanner, silently dropped findings for two), a provider count that let a junk substring make a real literal ambiguous, and lines carrying a scanner's suppression directive counted as misses. Our first source build of TruffleHog~3.100.1 differed from the release on three detections; the release's build information, read after unpacking it, named a different toolchain, and the rebuild with that toolchain agrees with the release on every file of every condition. TruffleHog is not deterministic on identical input, so it is run three times and only stable detections are kept.
+
+\textbf{External validity.} The real values are those code search returns for distinctive prefixes, ranked by the search engine and capped per query, so they are not a random sample of credentials, and formats recognised only by a nearby keyword are not in them. GitHub's push protection can block some live formats before they reach public code, which may tilt the corpus towards test and example values; \nm{w.testShare} of occurrences lie in test, documentation or example paths, and we report rates outside them. Four scanners are measured in their studied and current releases, and their tables change between releases (\S\ref{sec:rq3}); Nosey Parker and detect-secrets have had no release since the studied versions.
+
+\textbf{Conclusion validity.} Types of one provider share failure modes, so battery shares carry provider-cluster intervals; values from one repository are correlated, so real-value rates carry repository-cluster intervals. Counts of types defeated \emph{entirely} are robust to sampling noise in the per-sample rates.
 
 \section{Related Work}
 \label{sec:related}
@@ -330,7 +336,7 @@ trailing hyphen & \nm{prev.TH.trailing_hyphen} / \nm{prev.TH.trailing_hyphen.of}
 \section*{Data Availability}
 \label{sec:data}
 
-\PENDING{anonymous artifact URL}
+An anonymized replication package is available at \PENDING{anonymous artifact URL (author action)}. It contains every harness, the seeded generators, the pinned tool versions with their SHA-256 digests, the repair scripts and repaired tables, the raw results of every experiment, and \texttt{make\_numbers.py}, which regenerates every number in this paper from those results; a continuous-integration job checks that it does. The real-value results record, per occurrence, the provider, the type identifiers, the context class and every scanner's outcome, and no value; the list of files (repository, commit, path) is available to researchers on request (\S\ref{sec:design-real}).
 
 \bibliographystyle{ACM-Reference-Format}
 \bibliography{refs}

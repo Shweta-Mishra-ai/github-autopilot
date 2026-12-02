@@ -69,7 +69,7 @@ For exactly those patterns, replace the final `\b` with `(?:\b|\W|$)`:
 
 ## False-positive check
 
-Over 38,309 files (9,870,820 lines) of 31 open-source projects in ten
+Over 38,309 files (9,870,820 lines) of 31 open-source projects in nine
 languages, each binary run three times and only findings present in every
 run counted:
 

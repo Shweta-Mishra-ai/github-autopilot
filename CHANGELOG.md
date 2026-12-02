@@ -15,6 +15,22 @@ See [docs/MIGRATING.md](docs/MIGRATING.md).
 
 ### Unreleased
 
+**Credentials sent to the model provider, and the diffs around them garbled**
+- The mask applied before a diff leaves for a cloud model replaced every 16+ character run on a line the secret scanner flagged — the diff's `+` and the variable name went with the value. `+PAYMENT_API_TOKEN = "…"` reached the model as `[REDACTED] = "[REDACTED]"`; the model called it a syntax error (nightly eval, 2026-11-27), and grounding, which parses the same masked patch, read the line as unchanged code, so the true hardcoded-token finding was published as "about unchanged code". Any name of 15+ characters did this; the end-to-end test passed only because its name, `OPENROUTER_KEY`, is 14.
+- Two leaks came from the same layer. The scanner reports a value once per diff and only reported lines were masked, so a key pasted on a second line went to the provider as it was. A private key's `BEGIN` line was the reported line, so the key itself, on the following lines, was sent in full.
+- Masking now replaces exactly the secret part of each match, keeps the diff gutter, names and keys, masks every other copy of a value, and masks a private key's body through its `END` line. The model is told that `X = "[REDACTED]"` is a credential written into the code, not a placeholder.
+
+**Clean changes rated MAJOR; a call that can hang forever not reported**
+- Severity was never defined. On the nightly evals clean changes drew MAJOR in 3 of 7 runs (a zero-length edge case; callers of a renamed function the diff does not show). The system prompt now defines each level by impact and by what the shown code makes certain.
+- The planted `requests.post(...)` without a timeout went unreported on 5 of 7 nights. Rule-based checks now find a `requests` call with no timeout and `verify=False` on `requests`/`httpx` on every added Python line, labelled as a rule's finding, not the model's. The evals score the model's findings apart from the rules', so a rule cannot hide the model getting worse.
+
+**A test that could not fail, and 45 lint errors CI never looked at**
+- `test_the_dedup_key_carries_an_expiry` filtered keys with `… or True`, so any TTL on any key passed it. It now checks the dedup key itself, and fails against a real Redis when the key has no expiry. CI linted `app/` only; it now lints every Python tree.
+
+**Repository history mapped; commit messages checked before merge**
+- `main` shares no commit with the original history (2026-02-20 to 2026-10-08), so no release tag is an ancestor of `main`. [docs/HISTORY.md](docs/HISTORY.md) says where every version and paper snapshot is, and `scripts/publish-history-tags.sh` creates the missing `v5.0.0` and `v7.2.0` tags and tags for the paper snapshots.
+- Pull requests now fail CI on a commit message that is not a Conventional Commit, with the push handler's own definition. The handler could only report them after they reached `main` (#118 listed 73).
+
 **Every PR over 30 files was reviewed in part and reported as whole**
 - Five call sites fetched `/pulls/{n}/files` once, and GitHub's default page is **30 files**. On any larger PR the rest were never reviewed, never checked for test gaps, never secret-scanned and never counted: the production bot reported PR #108 as "Files: 30 · +2101 −235" when it was 32 files, +3,618 −249. One `pr_files()` helper now fetches every page (to GitHub's own 3,000-file cap), keeps the pages it has if a later one fails, and raises on a first-page failure exactly as before. The end-to-end suite's fake GitHub now paginates the way GitHub does — serving every file on every request is what let this pass.
 

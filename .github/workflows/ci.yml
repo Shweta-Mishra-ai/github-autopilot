@@ -21,6 +21,34 @@ concurrency:
 
 jobs:
 
+  # ── Commit messages (pull requests) ─────────────────────────────────────────
+  # The push handler reports non-conventional commits only after they reach
+  # main (#118 listed 73), where rewording them means rewriting history.
+  # Checked here, on the pull request, they can still be reworded.
+  commits:
+    name: Commit messages
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install runtime dependencies
+        # The check imports the push handler's own definition of a
+        # conventional commit, so the two cannot disagree.
+        run: pip install -r requirements.txt
+
+      - name: Every commit this pull request adds is a Conventional Commit
+        run: |
+          python scripts/check_commit_messages.py \
+            "${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
+
   # ── Lint ─────────────────────────────────────────────────────────────────────
   lint:
     name: Lint (ruff)

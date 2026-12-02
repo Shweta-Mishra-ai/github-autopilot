@@ -22,9 +22,14 @@ _INDENTED_BLOCK_RE = re.compile(r"(?m)^(?: {4}|\t).*$")
 
 _CODE_PLACEHOLDER = "[code omitted]"
 
-# What is masked on a line the scanner flagged: a quoted value, the password in
+_MASK = "[REDACTED]"
+
+# The FALLBACK mask, for when the scanner itself failed and nothing says which
+# part of a line is the credential: a quoted value, the password in
 # `scheme://user:password@`, the value after `=` or `:`, and any long
-# token-shaped run. Applied ONLY to flagged lines, so ordinary prose survives.
+# token-shaped run. It over-masks — names included — which is the right
+# failure for a scanner that could not run. With a working scanner the exact
+# credential is masked instead (_mask_matches).
 _LINE_MASKS = (
     (re.compile(r"(['\"])[^'\"]{4,}\1"), r"\1[REDACTED]\1"),
     (re.compile(r"(://[^:@/\s]+:)[^@\s]+@"), r"\1[REDACTED]@"),
@@ -32,11 +37,137 @@ _LINE_MASKS = (
     (re.compile(r"(?<![\w\[])[A-Za-z0-9_\-/+=.]{16,}"), "[REDACTED]"),
 )
 
+# What precedes the code on a line, and is never masked: a unified diff's
+# marker ("+", "-", " ") or the numbered view's gutter ("    42 + | ",
+# "       - | "). The "+" is how the model — and grounding, which parses the
+# same masked patch — knows a line was added.
+_GUTTER = re.compile(r"^(?:\s*\d*\s*[+\- ]\s*\|\s?|[+\- ])")
+
+
+def _split_gutter(line: str) -> tuple[str, str]:
+    m = _GUTTER.match(line)
+    return (m.group(0), line[m.end() :]) if m else ("", line)
+
 
 def _mask_line(line: str) -> str:
+    gutter, content = _split_gutter(line)
     for pattern, repl in _LINE_MASKS:
-        line = pattern.sub(repl, line)
-    return line
+        content = pattern.sub(repl, content)
+    return gutter + content
+
+
+# The credential inside a keyword match: the password of a connection string,
+# else the last quoted value, else what follows the first `=` or `:`.
+_USERINFO_PASSWORD = re.compile(r"://[^:@/\s]+:([^@\s]+)@")
+_QUOTED_VALUE = re.compile(r"(['\"])([^'\"]{4,})\1")
+_ASSIGNED_VALUE = re.compile(r"[=:]\s*['\"]?([^\s'\"]{6,})")
+
+# A value masked wherever it appears in the text, not only where the scanner
+# matched it, must be long enough not to be a common word.
+_MIN_REPEAT_MASK = 8
+
+# A private key's body: base64 rows between its BEGIN and END lines.
+_PEM_BODY = re.compile(r"[A-Za-z0-9+/=]{4,}")
+_PEM_END = re.compile(r"-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----")
+_PEM_MAX_ROWS = 200
+
+
+def _secret_part(match) -> tuple[str, str]:
+    """
+    (the credential inside a scanner match, the match with only that masked).
+
+    The credential is masked at its own position: a connection string whose
+    password also occurs in its user name keeps the user name.
+    """
+    text = match.matched
+    if match.kind == "keyword":
+        for pattern, group, which in (
+            (_USERINFO_PASSWORD, 1, 0),
+            (_QUOTED_VALUE, 2, -1),  # keyword patterns put the value last
+            (_ASSIGNED_VALUE, 1, 0),
+        ):
+            found = list(pattern.finditer(text))
+            if found:
+                m = found[which]
+                return m.group(group), text[: m.start(group)] + _MASK + text[m.end(group) :]
+    return text, _MASK
+
+
+def _mask_pem(lines: list[str], header: int) -> None:
+    """
+    Mask a private key's body in place: the rest of its header line (a key
+    written on one line with escaped newlines), then every following row up
+    to and including the END line.
+    """
+    gutter, content = _split_gutter(lines[header])
+    begin = content.find("-----BEGIN")
+    if begin >= 0:
+        head_end = content.find("-----", begin + len("-----BEGIN")) + len("-----")
+        rest = content[head_end:]
+        end = _PEM_END.search(rest)
+        body, tail = (rest[: end.start()], rest[end.start() :]) if end else (rest, "")
+        lines[header] = gutter + content[:head_end] + _PEM_BODY.sub(_MASK, body) + tail
+        if end:
+            return
+    for i in range(header + 1, min(len(lines), header + 1 + _PEM_MAX_ROWS)):
+        gutter, content = _split_gutter(lines[i])
+        end = _PEM_END.search(content)
+        if end:
+            lines[i] = (
+                gutter + _PEM_BODY.sub(_MASK, content[: end.start()]) + content[end.start() :]
+            )
+            return
+        if not _PEM_BODY.search(content):
+            return  # not a row of key material: the block ended without an END line
+        lines[i] = gutter + _PEM_BODY.sub(_MASK, content)
+
+
+def _mask_matches(lines: list[str], matches) -> list[str]:
+    """
+    `lines` with every credential the scanner matched replaced by [REDACTED],
+    and nothing else changed.
+
+    Each match is masked where it was found — only its secret part, so a
+    keyword, a variable name or a connection string's host stays readable —
+    and every value long enough to be unambiguous is masked wherever else it
+    appears, so a key pasted twice, or used later as a bare argument, is not
+    sent the second time.
+    """
+    out = list(lines)
+    everywhere: set[str] = set()
+    for m in matches:
+        if m.kind == "pem":
+            continue
+        secret, masked = _secret_part(m)
+        i = m.position - 1
+        if not secret or not 0 <= i < len(out):
+            continue
+        gutter, content = _split_gutter(out[i])
+        out[i] = gutter + content.replace(m.matched, masked)
+        if len(secret) >= _MIN_REPEAT_MASK:
+            everywhere.add(secret)
+    if everywhere:
+        anywhere = re.compile(
+            "|".join(re.escape(v) for v in sorted(everywhere, key=len, reverse=True))
+        )
+        for i, line in enumerate(out):
+            gutter, content = _split_gutter(line)
+            if anywhere.search(content):
+                out[i] = gutter + anywhere.sub(_MASK, content)
+    for m in matches:
+        if m.kind == "pem" and 0 < m.position <= len(out):
+            _mask_pem(out, m.position - 1)
+    return out
+
+
+def _scanned(lines: list[str]):
+    """
+    The scanner's matches for `lines`, each line presented to it as a diff
+    addition without its gutter, so `position` is the line's index + 1.
+    """
+    from app.security.enhanced_secrets import secret_matches
+
+    return secret_matches("\n".join("+" + _split_gutter(line)[1] for line in lines))
 
 
 def redact(text: str | None) -> str:
@@ -61,18 +192,8 @@ def redact(text: str | None) -> str:
     text = _INDENTED_BLOCK_RE.sub(_CODE_PLACEHOLDER, text)
 
     try:
-        from app.security.enhanced_secrets import scan_diff
-
         lines = text.split("\n")
-        # scan_diff only inspects lines beginning with "+", so present each
-        # line as a diff addition. With no hunk header, a finding's line
-        # number is its position here.
-        as_diff = "\n".join(f"+{line}" for line in lines)
-        flagged = {f.line_number for f in scan_diff(as_diff)}
-        for n in flagged:
-            if 1 <= n <= len(lines):
-                lines[n - 1] = _mask_line(lines[n - 1])
-        text = "\n".join(lines)
+        text = "\n".join(_mask_matches(lines, _scanned(lines)))
     except Exception as e:
         # Fail closed. This was `pass`: a scanner error left every secret in
         # place while the caller stored the text as redacted — and memory is
@@ -84,15 +205,11 @@ def redact(text: str | None) -> str:
     return text
 
 
-# Diff and numbered-diff prefixes ("+", "-", " ", "    42 + "), stripped only
-# to let the scanner's line-anchored patterns see the content.
-_DIFF_PREFIX = re.compile(r"^\s*(?:\d+\s+)?[+\- ]\s?")
-
-
 def mask_secret_lines(text: str | None) -> str:
     """
-    `text` with the value-shaped parts of every line the secret scanner flags
-    masked, and nothing else changed: same lines, same order.
+    `text` with every credential the secret scanner finds replaced by
+    [REDACTED], and nothing else changed: same lines, same order, same diff
+    markers, same names.
 
     For text leaving the deployment — a PR's diff sent to a cloud model was
     sent with any credential committed in it. Line-preserving, so grounding
@@ -105,17 +222,14 @@ def mask_secret_lines(text: str | None) -> str:
         return text or ""
     lines = text.split("\n")
     try:
-        from app.security.enhanced_secrets import scan_diff
-
-        as_diff = "\n".join("+" + _DIFF_PREFIX.sub("", line, count=1) for line in lines)
-        flagged = {f.line_number for f in scan_diff(as_diff)}
+        matches = _scanned(lines)
     except Exception as e:
         log.error(f"redaction.mask_scan_failed — text sent unmasked: {type(e).__name__}: {e}")
         return text
-    for n in flagged:
-        if 1 <= n <= len(lines):
-            lines[n - 1] = _mask_line(lines[n - 1])
-    return "\n".join(lines)
+    if not matches:
+        return text
+    log.info(f"redaction.masked n={len(matches)}")
+    return "\n".join(_mask_matches(lines, matches))
 
 
 # ── Credentials carried in a URL ─────────────────────────────────────────────

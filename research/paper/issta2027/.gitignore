@@ -1,0 +1,10 @@
+# LaTeX build products (main.pdf is committed when a version is tagged)
+main.aux
+main.log
+main.out
+main.fls
+main.fdb_latexmk
+main.blg
+main.bbl
+main.pdf
+figures/*.png

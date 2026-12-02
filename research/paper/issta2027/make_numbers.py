@@ -1,0 +1,316 @@
+"""
+make_numbers.py — every number the ISSTA 2027 manuscript states, computed from
+the raw results and written to numbers.tex as \\nm{key} definitions.
+
+The manuscript never types a result: it writes \\nm{key}, and this script is
+the only place a value comes from. A key the text uses that this script does
+not define prints as a red PENDING marker, and verify.py fails on it.
+
+Derivations follow benchmarks/verify_tse.py, which checks the same numbers
+against the TSE draft; where both exist they must agree.
+
+Run: python make_numbers.py            (writes numbers.tex)
+     python make_numbers.py --check    (exit 1 if numbers.tex is stale)
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.environ.get("BMT_ROOT", os.path.dirname(os.path.dirname(HERE)))
+RES = os.path.join(ROOT, "results")
+OUT = os.path.join(HERE, "numbers.tex")
+
+TOOLS = ("autopilot", "gitleaks", "trufflehog", "noseyparker", "kingfisher", "detectsecrets")
+SHORT = {"autopilot": "AP", "gitleaks": "GL", "trufflehog": "TH", "noseyparker": "NP",
+         "kingfisher": "KF", "detectsecrets": "DS"}
+CONTEXTS = ("unquoted", "yaml_value", "env_file", "url_query", "trailing_comma", "in_parens",
+            "trailing_hyphen", "trailing_under", "url_query_amp")
+
+
+def load(name):
+    p = os.path.join(RES, name)
+    if not os.path.exists(p):
+        return None
+    with open(p) as fh:
+        return json.load(fh)
+
+
+def th(n):
+    """Thousands with a LaTeX-safe separator: 1{,}238."""
+    return f"{n:,}".replace(",", "{,}")
+
+
+def pct(x, digits=1):
+    return f"{x * 100:.{digits}f}\\%"
+
+
+def ci2(pair):
+    return f"[{pair[0]:.2f}, {pair[1]:.2f}]"
+
+
+def ci_pct(pair, digits=1):
+    return f"[{pair[0] * 100:.{digits}f}, {pair[1] * 100:.{digits}f}]\\%"
+
+
+# ── the battery (studied versions) ──────────────────────────────────────────
+def battery(n):
+    ms, mb = load("multitool_summary.json"), load("multitool_bench.json")
+    gen = ms["types_generated"]
+    n["types"] = th(sum(gen.values()))
+    for g, k in gen.items():
+        n[f"gen.{g}"] = th(k)
+    n["files"] = th(mb["n_files"])
+    n["providers"] = th(ms["n_providers"])
+    n["typesPerProviderMax"] = str(ms["types_per_provider_max"])
+    n["excluded"] = str(len(mb["types_excluded"]))
+    n["samplesPerCell"] = str(mb["n_samples_per_cell"])
+    sk = mb["rules_not_generators"]
+    n["th.multiPattern"] = str(sk["TH"]["needs_multiple_patterns"])
+    n["th.helperPattern"] = str(sk["TH"]["pattern_built_by_helper"])
+    n["th.noPattern"] = str(sk["TH"]["no_pattern"])
+    n["kf.dependent"] = str(sk["KF"]["needs_multiple_patterns"])
+    n["kf.hidden"] = str(sk["KF"]["hidden_component_rule"])
+    n["kf.path"] = str(sk["KF"]["path_restricted"])
+    sc = mb["self_coverage"]
+    for t in ("kingfisher", "trufflehog"):
+        n[f"self.{SHORT[t]}"] = str(sc[t]["label_matched"])
+        n[f"self.{SHORT[t]}.of"] = str(sc[t]["of"])
+    assert all(sc[t]["label_matched"] == sc[t]["of"] for t in ("autopilot", "gitleaks", "noseyparker"))
+    assert mb["trufflehog_unstable_detections"] == 0
+    lm = ms["label_matched_total"]
+    dp = ms["defect_prevalence"]
+    for t in TOOLS:
+        s = SHORT[t]
+        n[f"lm.{s}"] = th(lm[t])
+        for c in CONTEXTS:
+            v = dp[t][c]
+            n[f"prev.{s}.{c}"] = th(v["total_failure"])
+            n[f"prev.{s}.{c}.of"] = th(v["types"])
+            if v.get("ci95_cluster_bootstrap"):
+                n[f"prev.{s}.{c}.ci"] = ci2(v["ci95_cluster_bootstrap"])
+    others = ("unquoted", "yaml_value", "env_file", "url_query", "trailing_comma", "in_parens",
+              "url_query_amp")
+    n["th.maxTerminatorFail"] = str(max(dp["trufflehog"][x]["total_failure"] for x in others))
+    n["np.maxTerminatorFail"] = str(max(dp["noseyparker"][x]["total_failure"] for x in others))
+    assert all(not v or v["total_failure"] == 0 for v in dp["detectsecrets"].values())
+    hm = ms["hyphen_marginal_label_matched"]["trufflehog"]
+    n["th.hyphenMarginal100"] = str(hm["types_marginal_at_least_1_in_100"])
+    n["th.hyphenMarginalMax"] = f"{hm['max_marginal']:.3f}"
+    cov = ms["coverage_label_matched"]
+    n["kfCoversGL"] = str(cov["kingfisher"]["GL"])
+    n["glCoversKF"] = str(cov["gitleaks"]["KF"])
+    n["lineageOtherMax"] = str(max(cov[a][g] for a in ("kingfisher", "gitleaks")
+                                   for g in ("AP", "TH", "NP")))
+    mis = ms["mislabelled_types"]
+    n["mislabel.AP"] = str(mis["autopilot"])
+    n["mislabel.AP.pagerduty"] = str(ms["mislabelled_by_rule"]["autopilot"]["PagerDuty Integration Key"])
+    others_mis = [mis[t] for t in TOOLS if t != "autopilot"]
+    n["mislabel.others.min"], n["mislabel.others.max"] = str(min(others_mis)), str(max(others_mis))
+
+
+def fulltable(n):
+    ft = load("gitleaks_fulltable_bench.json")
+    pr = ft["per_rule"]
+    fr = {r: v["fragile_contexts"] for r, v in pr.items() if v.get("fragile_contexts")}
+    paren = [r for r, v in fr.items() if "in_parens" in v]
+    comma = [r for r in paren if "trailing_comma" in fr[r]]
+    n["ft.rules"] = str(ft["n_rules"])
+    n["ft.analysed"] = str(sum(s["n_analysed"] for s in ft["summary"].values()))
+    n["ft.fragile"] = str(len(fr))
+    n["ft.paren"] = str(len(paren))
+    n["ft.parenComma"] = str(len(comma))
+    n["ft.samples"] = str(ft["n_samples_per_cell"])
+    analysed = {r: v for r, v in pr.items() if "fragile_contexts" in v}
+    assert len(analysed) == int(n["ft.analysed"])
+    grp = [r for r, v in analysed.items() if v["has_terminator_group"]]
+    nogrp = [r for r, v in analysed.items() if not v["has_terminator_group"]]
+    n["ft.withGroup"] = str(len(grp))
+    n["ft.withGroupFragile"] = str(sum(1 for r in grp if pr[r]["fragile_contexts"]))
+    n["ft.noGroup"] = str(len(nogrp))
+    n["ft.noGroupFragile"] = str(sum(1 for r in nogrp if pr[r]["fragile_contexts"]))
+    n["ft.noGroupPass"] = str(sum(1 for r in nogrp if not pr[r]["fragile_contexts"]))
+    # the text names the exceptions: both Hugging Face rules
+    assert sorted(r for r in nogrp if pr[r]["fragile_contexts"]) == [
+        "huggingface-access-token", "huggingface-organization-api-token"]
+    assert [r for r in paren if not pr[r]["has_terminator_group"]] == ["huggingface-access-token"]
+
+
+def realcode(n):
+    rw = load("realworld_multilang_bench.json")
+    n["rc.files"] = th(rw["n_files"])
+    n["rc.lines"] = th(rw["n_lines"])
+    n["rc.linesM"] = f"{rw['n_lines'] / 1e6:.2f}"
+    n["rc.repos"] = str(len(rw["projects"]))
+    words = {9: "nine", 10: "ten"}
+    n["rc.languagesWord"] = words[rw["n_languages"]]
+
+
+def repairs(n):
+    gv = load("gitleaks_repair_validation.json")
+    tot = gv["totals"]
+    n["rep.gl.before"] = th(tot["original"])
+    for v in ("R1", "R2"):
+        n[f"rep.gl.{v}.added"] = str(gv["added"][v]["n"])
+        n[f"rep.gl.{v}.removed"] = str(gv["removed"][v]["n"])
+        assert set(gv["added"][v]["by_rule"]) == {"generic-api-key"}
+    assert gv["added"]["R1P"]["n"] == gv["removed"]["R1P"]["n"] == 0
+    for v in ("R1", "R1P", "R2"):
+        r = load(f"repair/gitleaks_fulltable_{v}.json")
+        assert sum(s["n_analysed"] for s in r["summary"].values()) == 183
+        n[f"rep.gl.{v}.fragile"] = str(sum(s["n_boundary_fragile"] for s in r["summary"].values()))
+    for name, key in (("gitleaks830_repair_validation.json", "gl830"),
+                      ("betterleaks_repair_validation.json", "bl")):
+        d = load(name)
+        assert d["totals"]["original"] == d["totals"]["R1P"]
+        assert d["added"]["R1P"]["n"] == d["removed"]["R1P"]["n"] == 0
+        n[f"rep.{key}.findings"] = th(d["totals"]["original"])
+    n["rep.gl830.rules"] = str(load("repair/gitleaks-8.30.R1P.json")["n_changed"])
+    n["rep.bl.rules"] = str(load("repair/betterleaks-1.9.R1P.json")["n_changed"])
+    n["rep.th382.patterns"] = str(load("repair/repair_trufflehog_3.82.13.json")["n_patterns_repaired"])
+    n["rep.th399.patterns"] = str(load("repair/repair_trufflehog_3.99.3.json")["n_patterns_repaired"])
+    tv = load("trufflehog_repair_validation.json")
+    tb = tv["battery"]
+    assert tb["identical_detections"]["source_vs_release"] == tb["identical_detections"]["of"]
+    hb = tb["source"]["total_failure_by_context"]["trailing_hyphen"]
+    ha = tb["repaired"]["total_failure_by_context"]["trailing_hyphen"]
+    n["rep.th.hyphenBefore"], n["rep.th.hyphenAfter"] = str(hb["total_failure"]), str(ha["total_failure"])
+    n["rep.th.hyphenTypes"] = str(ha["types"])
+    ch = tb["repair_changes_fragility"]
+    assert not ch["types_newly_fragile"] and not ch["types_lost_coverage"] and not ch["types_gained_coverage"]
+    r1 = tv["realworld"]
+    assert r1["added"]["n"] == r1["removed"]["n"] == 0
+    n["rep.th382.findings"] = th(r1["totals_stable"]["release"])
+    r2 = load("trufflehog399_repair_validation.json")["realworld"]
+    assert r2["added"]["n"] == r2["removed"]["n"] == 0
+    n["rep.th399.findings"] = th(r2["totals_stable"]["source"])
+
+
+# ── the battery through the current releases ────────────────────────────────
+CURRENT = {"gitleaks@8.30.1": "GLc", "gitleaks@8.30.1+R1P": "GLcR",
+           "betterleaks@1.10.1": "BLc", "betterleaks@1.10.1+R1P": "BLcR",
+           "trufflehog@3.100.1": "THc", "trufflehog@3.100.1-src": "THcSrc",
+           "trufflehog@3.100.1+R": "THcR", "kingfisher@2.20.0": "KFc"}
+
+
+def current(n):
+    cb, mb = load("multitool_current_bench.json"), load("multitool_bench.json")
+    if not cb:
+        return
+    assert cb["n_files"] == mb["n_files"], "the regenerated battery is not the published one"
+    n["cur.files"] = th(cb["n_files"])
+    t = cb["tools"]
+    # The source build stands in for the release only because they agree type for type.
+    assert t["trufflehog@3.100.1"]["per_type"] == t["trufflehog@3.100.1-src"]["per_type"]
+
+    def failing(name, ctx):
+        return sorted(tid for tid, rec in t[name]["per_type"].items()
+                      if rec["label_matched"] and rec["retention"].get(ctx) == 0)
+    # What each repair leaves, named in the text: a Gitleaks rule with a
+    # terminator of its own, and two TruffleHog types whose classes 3.100.1
+    # narrowed to letters and digits (their hyphen-ending samples no longer
+    # belong to the rule, so a miss there is correct).
+    assert failing("gitleaks@8.30.1+R1P", "url_query_amp") == ["GL:azure-ad-client-secret"]
+    assert not failing("gitleaks@8.30.1+R1P", "in_parens") and not failing("gitleaks@8.30.1+R1P", "trailing_comma")
+    assert failing("trufflehog@3.100.1+R", "trailing_hyphen") == ["TH:apimetrics", "TH:atlassian/v1"]
+    assert set(failing("trufflehog@3.100.1+R", "trailing_hyphen")) <= set(failing("trufflehog@3.100.1", "trailing_hyphen"))
+    for b in ("betterleaks@1.10.1+R1P",):
+        assert not any(failing(b, c) for c in ("in_parens", "url_query_amp", "trailing_comma"))
+    n["THcR.hyphenFixed"] = str(len(set(failing("trufflehog@3.100.1", "trailing_hyphen"))
+                                    - set(failing("trufflehog@3.100.1+R", "trailing_hyphen"))))
+    for name, key in CURRENT.items():
+        if name not in t:
+            continue
+        t_ = t[name]
+        n[f"{key}.lm"] = th(t_["label_matched_total"])
+        for c in CONTEXTS:
+            v = t_["defect_prevalence"].get(c)
+            if v:
+                n[f"{key}.{c}"] = th(v["total_failure"])
+                n[f"{key}.{c}.of"] = th(v["types"])
+                if v.get("ci95_cluster_bootstrap"):
+                    n[f"{key}.{c}.ci"] = ci2(v["ci95_cluster_bootstrap"])
+
+
+# ── real credential values ──────────────────────────────────────────────────
+WILD_TOOLS = {"autopilot@38b2013": "AP", "gitleaks@8.21.2": "GL", "trufflehog@3.82.13": "TH",
+              "noseyparker@0.24.0": "NP", "kingfisher@2.11.1": "KF", "detectsecrets@1.5.0": "DS",
+              "gitleaks@8.30.1": "GLc", "betterleaks@1.10.1": "BLc", "trufflehog@3.100.1": "THc",
+              "kingfisher@2.20.0": "KFc", "gitleaks@8.21.2+R1P": "GLR", "gitleaks@8.30.1+R": "GLcR",
+              "betterleaks@1.10.1+R": "BLcR", "trufflehog@3.100.1+R": "THcR",
+              "trufflehog@3.100.1-src": "THcSrc", "autopilot@current": "APc"}
+
+
+def wild(n):
+    w = load("wild_literals_analysis.json")
+    if not w:
+        return
+    n["w.occ"] = th(w["n_occurrences"])
+    n["w.files"] = th(w["n_files"])
+    n["w.repos"] = th(w["n_repositories"])
+    n["w.providers"] = th(w["n_providers"])
+    n["w.directive"] = th(w["excluded_suppression_directive"])
+    n["w.testShare"] = pct(w["share_test_or_doc_path"])
+    n["w.hyphen"] = th(w["last_char_hyphen"])
+    fc = w["follow_classes"]
+    tot = sum(fc.values())
+    for cls, k in fc.items():
+        if cls in ("quote", "EOL", "whitespace", ")", ",", "&", "\\", "%", "."):
+            safe = {"&": "amp", "\\": "backslash", ")": "paren", ",": "comma", "%": "percent",
+                    ".": "dot"}.get(cls, cls)
+            n[f"w.follow.{safe}"] = th(k)
+            n[f"w.follow.{safe}.pct"] = pct(k / tot)
+    n["w.outside821"] = pct(w["share_follow_outside_gitleaks_8_21_2_terminator"])
+    for name, s in WILD_TOOLS.items():
+        t = w["tools"].get(name)
+        if not t:
+            continue
+        n[f"w.{s}.cov"] = th(t["covered_in_control"])
+        n[f"w.{s}.miss"] = th(t["context_misses"])
+        if t["context_miss_rate"] is not None:
+            n[f"w.{s}.rate"] = pct(t["context_miss_rate"])
+            n[f"w.{s}.rate.ci"] = ci_pct(t["context_miss_rate_cluster95"])
+        cause = t["cause_of_context_misses"]
+        for k in ("following_character", "text_before_value", "neither_side_alone",
+                  "value_ends_line", "value_ends_line_lead_restores"):
+            n[f"w.{s}.cause.{k}"] = th(cause.get(k, 0))
+        miss = t["context_misses"]
+        if miss:
+            n[f"w.{s}.cause.following_character.pct"] = pct(cause.get("following_character", 0) / miss)
+        se = t["intervention_side_effects"]
+        n[f"w.{s}.sideFollow"] = th(se["follow_edit_loses_a_line_detection"])
+        n[f"w.{s}.sideLead"] = th(se["lead_swap_loses_a_line_detection"])
+        o = t["outside_test_or_doc_paths"]
+        n[f"w.{s}.nontest.cov"], n[f"w.{s}.nontest.miss"] = th(o["n"]), th(o["context_misses"])
+        hy = t["hyphen_terminated"]
+        n[f"w.{s}.hyphen.n"], n[f"w.{s}.hyphen.miss"] = th(hy["n"]), th(hy["misses"])
+        fe = t["file_name_effect"]
+        n[f"w.{s}.fileLost"], n[f"w.{s}.fileGained"] = th(fe["lost_by_file_name"]), th(fe["gained_by_file_name"])
+    for name, per_cond in w.get("build_vs_release", {}).items():
+        n[f"w.buildDiff.{WILD_TOOLS.get(name, name)}"] = th(sum(per_cond.values()))
+
+
+def generate():
+    n = {}
+    for f in (battery, fulltable, realcode, repairs, current, wild):
+        f(n)
+    lines = ["% Generated by make_numbers.py from results/; do not edit."]
+    for k in sorted(n):
+        lines.append(f"\\expandafter\\def\\csname nm@{k}\\endcsname{{{n[k]}}}")
+    return "\n".join(lines) + "\n"
+
+
+if __name__ == "__main__":
+    text = generate()
+    if "--check" in sys.argv:
+        current_text = open(OUT).read() if os.path.exists(OUT) else ""
+        if current_text != text:
+            print("numbers.tex is stale: run make_numbers.py")
+            sys.exit(1)
+        print("numbers.tex is current")
+    else:
+        with open(OUT, "w") as fh:
+            fh.write(text)
+        print(f"wrote {OUT}: {text.count(chr(10)) - 1} numbers")

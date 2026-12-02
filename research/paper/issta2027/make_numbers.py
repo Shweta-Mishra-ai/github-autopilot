@@ -192,7 +192,8 @@ def repairs(n):
 CURRENT = {"gitleaks@8.30.1": "GLc", "gitleaks@8.30.1+R1P": "GLcR",
            "betterleaks@1.10.1": "BLc", "betterleaks@1.10.1+R1P": "BLcR",
            "trufflehog@3.100.1": "THc", "trufflehog@3.100.1-src": "THcSrc",
-           "trufflehog@3.100.1+R": "THcR", "kingfisher@2.20.0": "KFc"}
+           "trufflehog@3.100.1+R": "THcR", "kingfisher@2.20.0": "KFc",
+           "gitleaks@8.30.1+R2P": "GLcR2", "betterleaks@1.10.1+R2P": "BLcR2"}
 
 
 def current(n):
@@ -200,6 +201,11 @@ def current(n):
     if not cb:
         return
     assert cb["n_files"] == mb["n_files"], "the regenerated battery is not the published one"
+    # The alphabet repair was run later, on the same regenerated corpus.
+    r2 = load("multitool_current_r2p_bench.json")
+    if r2:
+        assert r2["corpus_sha256"] == cb["corpus_sha256"], "R2P ran on a different corpus"
+        cb["tools"].update(r2["tools"])
     n["cur.files"] = th(cb["n_files"])
     t = cb["tools"]
     # The source build stands in for the release only because they agree type for type.
@@ -240,7 +246,8 @@ WILD_TOOLS = {"autopilot@38b2013": "AP", "gitleaks@8.21.2": "GL", "trufflehog@3.
               "gitleaks@8.30.1": "GLc", "betterleaks@1.10.1": "BLc", "trufflehog@3.100.1": "THc",
               "kingfisher@2.20.0": "KFc", "gitleaks@8.21.2+R1P": "GLR", "gitleaks@8.30.1+R": "GLcR",
               "betterleaks@1.10.1+R": "BLcR", "trufflehog@3.100.1+R": "THcR",
-              "trufflehog@3.100.1-src": "THcSrc", "autopilot@current": "APc"}
+              "trufflehog@3.100.1-src": "THcSrc", "autopilot@current": "APc",
+              "gitleaks@8.30.1+R2P": "GLcR2", "betterleaks@1.10.1+R2P": "BLcR2"}
 
 
 def wild(n):
@@ -263,6 +270,12 @@ def wild(n):
             n[f"w.follow.{safe}"] = th(k)
             n[f"w.follow.{safe}.pct"] = pct(k / tot)
     n["w.outside821"] = pct(w["share_follow_outside_gitleaks_8_21_2_terminator"])
+    n["w.distinctValues"] = th(w["n_distinct_values"])
+    fh = w["final_hyphen_where_admitted"]
+    n["w.hyphenAdm.n"], n["w.hyphenAdm.k"] = th(fh["occurrences"]), th(fh["ending_in_hyphen"])
+    n["w.hyphenAdm.share"] = pct(fh["share"])
+    n["w.hyphenAdm.ci"] = ci_pct(fh["wilson95"])
+    n["w.hyphenAdm.dv"], n["w.hyphenAdm.dvk"] = th(fh["distinct_values"]), th(fh["distinct_values_ending_in_hyphen"])
     for name, s in WILD_TOOLS.items():
         t = w["tools"].get(name)
         if not t:
@@ -284,6 +297,17 @@ def wild(n):
         n[f"w.{s}.sideLead"] = th(se["lead_swap_loses_a_line_detection"])
         o = t["outside_test_or_doc_paths"]
         n[f"w.{s}.nontest.cov"], n[f"w.{s}.nontest.miss"] = th(o["n"]), th(o["context_misses"])
+        if o["n"]:
+            n[f"w.{s}.nontest.rate"] = pct(o["context_misses"] / o["n"])
+        dv = t["distinct_values"]
+        n[f"w.{s}.dv.cov"], n[f"w.{s}.dv.miss"] = th(dv["covered"]), th(dv["with_context_miss"])
+        n[f"w.{s}.dv.missNontest"] = th(dv["with_context_miss_outside_test_paths"])
+        rs = t.get("follow_edit_restored_share")
+        if rs:
+            n[f"w.{s}.restored.n"], n[f"w.{s}.restored.k"] = th(rs["n"]), th(rs["restored"])
+            n[f"w.{s}.restored.share"] = pct(rs["share"])
+            if rs["cluster95"]:
+                n[f"w.{s}.restored.ci"] = ci_pct(rs["cluster95"])
         hy = t["hyphen_terminated"]
         n[f"w.{s}.hyphen.n"], n[f"w.{s}.hyphen.miss"] = th(hy["n"]), th(hy["misses"])
         fe = t["file_name_effect"]

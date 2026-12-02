@@ -1,0 +1,58 @@
+{
+  "design": "validate_trufflehog_repair.py \u2014 What repair_trufflehog.py fixes and what it",
+  "binaries": [
+    "release",
+    "source",
+    "repaired"
+  ],
+  "realworld": {
+    "n_projects": 31,
+    "n_files": 38309,
+    "n_lines": 9870820,
+    "totals_stable": {
+      "release": 239,
+      "source": 239,
+      "repaired": 237
+    },
+    "unstable": {
+      "release": 0,
+      "source": 0,
+      "repaired": 2
+    },
+    "release_vs_source": {
+      "release_only": 0,
+      "source_only": 0
+    },
+    "added": {
+      "n": 0,
+      "by_category": {},
+      "by_char_after_secret": {},
+      "by_detector": {}
+    },
+    "removed": {
+      "n": 2,
+      "by_category": {
+        "placeholder_or_test_value": 1
+      },
+      "by_char_after_secret": {
+        "/": 1
+      },
+      "by_detector": {
+        "URI": 1
+      }
+    },
+    "added_findings": [],
+    "removed_findings": [
+      {
+        "repo": "guzzle/guzzle",
+        "language": "php",
+        "stratum": "general",
+        "file": "tests/Handler/CurlFactoryTest.php",
+        "detector": "URI",
+        "count": 2,
+        "char_after_secret": "/",
+        "category": "placeholder_or_test_value"
+      }
+    ]
+  }
+}

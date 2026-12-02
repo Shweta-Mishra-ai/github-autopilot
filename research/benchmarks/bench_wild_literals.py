@@ -654,11 +654,16 @@ def tool_configs():
             t, os.environ["SUBJECT_REPO_CURRENT"], c))
     for name, path in (("gitleaks@8.21.2+R1P", "GL_R1P_CONFIG"),
                        ("gitleaks@8.30.1+R", "GL830_R_CONFIG"),
-                       ("betterleaks@1.10.1+R", "BL_R_CONFIG")):
+                       ("betterleaks@1.10.1+R", "BL_R_CONFIG"),
+                       # R2P: the alphabet-complement ending (repair_gitleaks.py --release-r2)
+                       ("gitleaks@8.30.1+R2P", "GL830_R2P_CONFIG"),
+                       ("betterleaks@1.10.1+R2P", "BL_R2P_CONFIG")):
         if os.environ.get(path):
             binary = {"gitleaks@8.21.2+R1P": "gitleaks-8.21.2",
                       "gitleaks@8.30.1+R": "gitleaks-8.30.1",
-                      "betterleaks@1.10.1+R": "betterleaks-1.10.1"}[name]
+                      "betterleaks@1.10.1+R": "betterleaks-1.10.1",
+                      "gitleaks@8.30.1+R2P": "gitleaks-8.30.1",
+                      "betterleaks@1.10.1+R2P": "betterleaks-1.10.1"}[name]
             sub = "detect" if name.startswith("gitleaks@8.21") else "dir"
             cfgs[name] = ("gitleaks", lambda t, c, binary=binary, path=path, sub=sub:
                           run_gitleaks(t, f"{b}/{binary}", os.environ[path], sub))

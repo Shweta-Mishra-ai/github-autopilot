@@ -1,0 +1,51 @@
+{
+  "what": "Why the repaired TruffleHog 3.100.1 build reports 2 fewer stable findings than the unmodified build on real code (trufflehog3100_repair_validation.json)",
+  "file": "guzzle/guzzle@b920e5fc tests/Handler/CurlFactoryTest.php",
+  "detector": "URI (pkg/detectors/uri/uri.go; not changed by repair_trufflehog.py: no diff between the unmodified and repaired trees)",
+  "method": "each binary run 12 times on a directory holding only this file; URI findings counted per run (--no-verification)",
+  "uri_findings_per_run": {
+    "trufflehog 3.100.1 (release)": [
+      18,
+      16,
+      18,
+      16,
+      16,
+      18,
+      16,
+      18,
+      18,
+      18,
+      18,
+      18
+    ],
+    "trufflehog 3.100.1 (source build)": [
+      18,
+      18,
+      18,
+      18,
+      18,
+      18,
+      18,
+      18,
+      16,
+      18,
+      18,
+      18
+    ],
+    "trufflehog 3.100.1 (repaired build)": [
+      18,
+      18,
+      18,
+      18,
+      18,
+      16,
+      18,
+      18,
+      16,
+      18,
+      18,
+      16
+    ]
+  },
+  "conclusion": "All three builds, the release included, report 16 or 18 matches nondeterministically. The validation keeps only findings present in all three of its runs, so a match that drops out of one run in four can be stable for one build and not another; the two 'removed' findings are this flicker, not an effect of the repair."
+}

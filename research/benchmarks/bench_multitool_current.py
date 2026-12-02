@@ -76,6 +76,12 @@ def configs():
             d, f"{BIN}/trufflehog-3.100.1-rep")),
         "kingfisher@2.20.0": ("kingfisher", lambda d: (w.run_kingfisher(
             d, f"{BIN}/kingfisher-2.20.0")[0], 0)),
+        # R2P: each provider rule ends where its secret's alphabet ends
+        # (repair_gitleaks.py --release-r2), against R1P's added delimiters
+        "gitleaks@8.30.1+R2P": ("gitleaks", lambda d: (w.run_gitleaks(
+            d, f"{BIN}/gitleaks-8.30.1", f"{REPAIRED}/gl8301r2/gitleaks-8.30.R2P.toml", "dir"), 0)),
+        "betterleaks@1.10.1+R2P": ("gitleaks", lambda d: (w.run_gitleaks(
+            d, f"{BIN}/betterleaks-1.10.1", f"{REPAIRED}/bl1101r2/betterleaks-1.9.R2P.toml", "dir"), 0)),
     }
 
 

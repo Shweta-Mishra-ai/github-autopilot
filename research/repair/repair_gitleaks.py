@@ -51,6 +51,8 @@ LATER RELEASES
 
 Run: python repair_gitleaks.py gitleaks.toml OUTDIR
      python repair_gitleaks.py --release {8.30|betterleaks-1.9} TABLE OUTDIR
+     python repair_gitleaks.py --release-r2 {8.30|betterleaks-1.9} TABLE OUTDIR
+         (R2P: R2's alphabet terminator on the provider rules of a later table)
      writes OUTDIR/gitleaks.{R1,R1P,R2}.toml and
      OUTDIR/repair_gitleaks.json (what changed, per rule)
 """
@@ -241,8 +243,49 @@ def main_release(release, src, outdir):
     print(f"{len(report)} of {len(cfg['rules'])} rules changed")
 
 
+# R2P for later tables: each provider rule ends where its secret's alphabet
+# ends. The excluded set is the alphabet less every character the original
+# group accepts, and the original's other alternatives (an escaped quote, an
+# escaped line break, the end of input) are kept verbatim, so the new group
+# accepts everything the old one does. Go's \s is [\t\n\f\r ].
+_WS = set(" \t\n\r\x0c")
+RELEASES_R2 = {
+    "8.30": (r"""(?:[\x60'"\s;]|\\[nr]|$)""", set("`'\";") | _WS,
+             lambda neg: rf"(?:{neg}|\\[nr]|$)", "gitleaks-8.30.R2P.toml"),
+    "betterleaks-1.9": (r"""(?:\\?['"\x60]|[\s;]|\\[nr]|$)""", set("`'\";") | _WS,
+                        lambda neg: rf"""(?:\\?['"\x60]|{neg}|\\[nr]|$)""",
+                        "betterleaks-1.9.R2P.toml"),
+}
+
+
+def main_release_r2(release, src, outdir):
+    term, accepted, build, name = RELEASES_R2[release]
+    text = open(src).read()
+    cfg = tomllib.loads(text)
+    out, report = text, {}
+    for rule in cfg["rules"]:
+        rx, rid = rule.get("regex", ""), rule["id"]
+        if rid.startswith("generic-") or not rx.endswith(term):
+            continue
+        icase = rx.startswith("(?i)")
+        alpha = alphabet(secret_of(rx[:-len(term)]), icase)
+        new = rx[:-len(term)] + build(negated_class(alpha - accepted))
+        out = _replace_regex(out, rid, rx, new)
+        report[rid] = {"original": rx, "R2P": new}
+    tomllib.loads(out)
+    os.makedirs(outdir, exist_ok=True)
+    with open(os.path.join(outdir, name), "w") as fh:
+        fh.write(out)
+    with open(os.path.join(outdir, name.replace(".toml", ".json")), "w") as fh:
+        json.dump({"n_rules": len(cfg["rules"]), "n_changed": len(report),
+                   "rules": report}, fh, indent=2)
+    print(f"{len(report)} of {len(cfg['rules'])} rules changed")
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "--release":
         main_release(*sys.argv[2:5])
+    elif sys.argv[1] == "--release-r2":
+        main_release_r2(*sys.argv[2:5])
     else:
         main(*sys.argv[1:3])

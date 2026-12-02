@@ -107,6 +107,53 @@ class TestRepairsOnlyWiden:
     def test_word_alphabets_are_left_alone(self):
         assert rt.repair_literal(r"\b(ghp_[A-Za-z0-9_]{36})\b", False) is None
 
+    def _r2p(self, release, regex, tmp_path):
+        """One rule through main_release_r2, as a table of one."""
+        src = tmp_path / "t.toml"
+        src.write_text(f'[[rules]]\nid = "x"\nregex = \'\'\'{regex}\'\'\'\n')
+        rg.main_release_r2(release, str(src), str(tmp_path / "out"))
+        name = rg.RELEASES_R2[release][3]
+        return rg.tomllib.loads((tmp_path / "out" / name).read_text())["rules"][0]["regex"]
+
+    # Every terminator these groups accept, and characters they do not: the
+    # repaired group must accept each string the original accepts after the
+    # secret (re.ASCII: Go's \s is ASCII whitespace).
+    AFTER = ["", '"', "'", "`", " ", "\t", "\n", ";", '\\"', "\\n", "\\r", "\\'", ")", ",",
+             "&", "]", "}", "%", ".", "+", "/", "-", "_", "x", "7", "\\", "|"]
+
+    def test_gitleaks_830_r2p_accepts_everything_the_original_does(self, tmp_path):
+        term = rg.RELEASES_R2["8.30"][0]
+        old = r"\b(AIza[\w-]{35})" + term
+        new = self._r2p("8.30", old, tmp_path)
+        key = "AIza" + "B" * 35
+        for after in self.AFTER:
+            if re.search(old, key + after, re.ASCII):
+                assert re.search(new, key + after, re.ASCII), repr(after)
+        # it accepts the delimiters the defect is about, and not a
+        # character of the secret's own alphabet
+        for after in (")", ",", "&", "%", "."):
+            assert re.search(new, key + after, re.ASCII) and not re.search(old, key + after, re.ASCII)
+        assert not re.search(new, key + "-", re.ASCII) and not re.search(new, key + "x", re.ASCII)
+
+    def test_betterleaks_r2p_keeps_the_escaped_quote(self, tmp_path):
+        term = rg.RELEASES_R2["betterleaks-1.9"][0]
+        old = r"\b((?:sk|rk)_live_[a-zA-Z0-9]{24})" + term
+        new = self._r2p("betterleaks-1.9", old, tmp_path)
+        key = "sk_live_" + "Q" * 24
+        for after in self.AFTER:
+            if re.search(old, key + after, re.ASCII):
+                assert re.search(new, key + after, re.ASCII), repr(after)
+        assert re.search(new, key + ")", re.ASCII) and not re.search(old, key + ")", re.ASCII)
+
+    def test_generic_rules_are_not_changed(self, tmp_path):
+        src = tmp_path / "t.toml"
+        rx = r"(?i)[\w.-]{0,50}?(?:key)(?:[ \t\w.-]{0,20})[\s'\"]{0,3}(?:=|:)([\w.=-]{10,150})" \
+             + rg.RELEASES_R2["8.30"][0]
+        src.write_text(f'[[rules]]\nid = "generic-api-key"\nregex = \'\'\'{rx}\'\'\'\n')
+        rg.main_release_r2("8.30", str(src), str(tmp_path / "out"))
+        out = (tmp_path / "out" / rg.RELEASES_R2["8.30"][3]).read_text()
+        assert rx in out
+
 
 class TestSubjectRepair:
     """repair_autopilot.py: the boundary changes only widen; the PagerDuty

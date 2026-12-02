@@ -18,6 +18,7 @@ from app.github.client import gh_get, gh_post
 from .classify import _is_generated, _review_sort_key
 from .context import fetch_file, surrounding_code
 from .grounding import CONTEXT, GROUNDED, MISQUOTED, REMOVED, ground_finding
+from .rule_checks import RULE_LABEL, already_reported, check_patch
 
 # Per-file caps. Named rather than inline so the review budget is visible in one
 # place instead of buried in three slices.
@@ -222,6 +223,26 @@ def _finding_counts(issues: list) -> str:
     return ", ".join(parts) if parts else "no issues found"
 
 
+def _rule_comments(filename: str, hits: list) -> list[dict]:
+    """Inline comments for rule findings, each saying it is a rule's, not the model's."""
+    return [
+        {
+            "path": filename,
+            "line": h.line,
+            "side": "RIGHT",
+            "body": quiet_mentions(
+                f"**{h.severity.upper()}** — {h.issue}\n\nProposed fix: {h.fix}\n\n"
+                f"_Found by a {RULE_LABEL}, not the model._"
+            ),
+            "_fallback_md": quiet_mentions(
+                f"- **{h.severity.upper()}** `{filename}:{h.line}` ({RULE_LABEL}): "
+                f"{h.issue} {h.fix}"
+            ),
+        }
+        for h in hits
+    ]
+
+
 def _review_completeness(r: dict) -> float:
     """
     Did the model actually answer for this file? 0.0 to 1.0.
@@ -395,6 +416,12 @@ def _review_code(pr, repo, pr_number, files, token, config, gate, context, log):
     reviews = []  # per-file markdown for the review body
     inline_comments = []  # line-anchored comments for the Reviews API
     head_sha = (pr.get("head") or {}).get("sha") or "HEAD"
+    # Deterministic findings on the files being reviewed. Merged into each
+    # file's review below; never put through the model's reliability gate,
+    # which judges the model's answer, not a rule's.
+    rule_hits = {
+        f["filename"]: check_patch(f["filename"], f.get("patch") or "") for f in reviewable
+    }
 
     # One call for the whole PR. Reviewing file-by-file meant a 4-file PR cost
     # four LLM calls here plus analysis, summary and gaps — about seven per
@@ -565,11 +592,13 @@ def _review_code(pr, repo, pr_number, files, token, config, gate, context, log):
                 # did not change, UNQUOTED has no verified line. Reported in
                 # the body, never anchored to a line it may not be about.
                 issues.append({**i, "line": "", "_where": status})
+        # A rule finding the model also made on the same line is the model's.
+        rules = [h for h in rule_hits.get(filename, []) if not already_reported(h, issues)]
         severe += sum(
             1
             for i in issues
             if not i.get("_where") and str(i.get("severity", "")).lower() in ("critical", "major")
-        )
+        ) + sum(1 for h in rules if h.severity in ("critical", "major"))
         if withheld:
             log.info(f"code_review.findings_withheld file={filename} n={len(withheld)}")
         issues.sort(key=lambda i: _SEVERITY_RANK.get(str(i.get("severity", "minor")).lower(), 2))
@@ -692,10 +721,15 @@ def _review_code(pr, repo, pr_number, files, token, config, gate, context, log):
             file_comments = []
 
         inline_comments.extend(file_comments)
+        inline_comments.extend(_rule_comments(filename, rules))
 
         if unanchored:
             issues_md = "\n".join(unanchored)
-        elif issues:
+            if rules:
+                issues_md += (
+                    f"\n\n_{len(rules)} {RULE_LABEL} finding(s) posted as inline comments._"
+                )
+        elif issues or rules:
             issues_md = "_All findings posted as inline comments._"
         elif withheld:
             # Not "✅ No issues found." above a list of withheld findings.
@@ -728,9 +762,10 @@ def _review_code(pr, repo, pr_number, files, token, config, gate, context, log):
         )
         # The heading must never say "no issues found" over a withheld finding:
         # "no issues found · 1 withheld" contradicted itself.
+        counted = issues + [{"severity": h.severity} for h in rules]
         heading = (
-            _finding_counts(issues)
-            if issues
+            _finding_counts(counted)
+            if counted
             else ("no verified issues" if withheld else "no issues found")
         )
         if withheld:
@@ -744,10 +779,27 @@ def _review_code(pr, repo, pr_number, files, token, config, gate, context, log):
     if unanswered:
         coverage_notes.append(
             f"_Sent for review but no usable answer came back for {_names(unanswered)}; "
-            "they are NOT reviewed._"
+            "the model did NOT review them._"
         )
 
-    if not reviews:
+    # Model sections only: whether the model's review happened decides
+    # whether this section failed (and is retried), and a rule's findings do
+    # not stand in for that.
+    model_sections = len(reviews)
+    for filename in unanswered:
+        hits = rule_hits.get(filename) or []
+        if not hits:
+            continue
+        inline_comments.extend(_rule_comments(filename, hits))
+        severe += sum(1 for h in hits if h.severity in ("critical", "major"))
+        reviews.append(
+            f"### `{filename}` — {_finding_counts([{'severity': h.severity} for h in hits])} "
+            f"({RULE_LABEL}s only)\n"
+            f"The model did not answer for this file; its {RULE_LABEL} findings are "
+            "posted as inline comments."
+        )
+
+    if not model_sections:
         # Nothing usable came back for any file — an answer naming no real
         # file, or one cut off so that only an inner object parsed. This
         # returned "", and the section vanished with no notice, reading the

@@ -2,6 +2,7 @@
 tests/test_mcp.py
 Tests for app/mcp/mcp_server.py (GitHub has this as mcp_server.py).
 """
+import importlib
 import sys
 from pathlib import Path
 from unittest.mock import patch, MagicMock
@@ -24,8 +25,6 @@ import requests  # noqa: E402,F401
 # modules (this list used to include flask unconditionally) poisoned
 # sys.modules for every later-collected test file and permanently skipped 21
 # real-Flask tests. Real module available → use it; missing → mock it.
-import importlib
-
 for _m in ['structlog','redis','groq','google','google.generativeai',
            'flask_limiter','flask_limiter.util','apscheduler',
            'apscheduler.schedulers','apscheduler.schedulers.background',

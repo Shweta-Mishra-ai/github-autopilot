@@ -605,18 +605,20 @@ class TestAlertsAreNotLostToOneFailedPost:
             patch.object(
                 push, "_open_secret_issue", side_effect=push.GitHubError("bad gateway", 502)
             ),
+            pytest.raises(push.GitHubError),
         ):
-            with pytest.raises(push.GitHubError):
-                push._scan_secrets("o/r", [_commit()], "tok", MagicMock(), MagicMock())
+            push._scan_secrets("o/r", [_commit()], "tok", MagicMock(), MagicMock())
         assert push._unreported_secrets("o/r", [finding]) == [finding], "key was released"
 
     def test_a_failed_lint_issue_releases_its_key_and_raises(self, fake_redis):
         from app.handlers import push
 
         commits = [_commit(sha=f"abc{i}xxx", msg="wip") for i in range(4)]
-        with patch.object(push, "gh_post", side_effect=push.GitHubError("bad gateway", 502)):
-            with pytest.raises(push.GitHubError):
-                push._lint_commits("o/r", commits, "tok", _mock_config(), MagicMock())
+        with (
+            patch.object(push, "gh_post", side_effect=push.GitHubError("bad gateway", 502)),
+            pytest.raises(push.GitHubError),
+        ):
+            push._lint_commits("o/r", commits, "tok", _mock_config(), MagicMock())
         assert push._already_reported("o/r", "commit_lint") is False, "key was released"
 
     def test_large_commits_are_read_page_by_page(self):

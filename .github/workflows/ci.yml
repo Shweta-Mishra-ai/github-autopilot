@@ -43,8 +43,11 @@ jobs:
         run: pip install ruff==0.8.0
 
       - name: Lint check
+        # Every Python tree, not app/ alone. Linting only app/ let 45 errors
+        # gather in tests/ unseen, one of them a test that could not fail:
+        # `if "delivery-ttl" in k or True` passed on any key with a TTL.
         run: |
-          ruff check app/ \
+          ruff check app/ tests/ evals/ scripts/ github_autopilot/ server.py worker.py \
             --select E,F,W,B,C4,SIM \
             --ignore E501,B008 \
             --output-format=github

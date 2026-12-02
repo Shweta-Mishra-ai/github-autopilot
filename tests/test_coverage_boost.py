@@ -7,6 +7,11 @@ import app.handlers.comments.reviewer as R
 import app.handlers.comments.publisher as P
 import app.handlers.comments.security as SEC
 import app.handlers.comments.service as S
+import app.core.health_check as hc_mod
+import app.core.metrics as metrics_mod
+import app.core.thread_pool as tp_mod
+import app.security.licenses as lic_mod
+from app.ai.hallucination import HallucinationResult
 
 # Mock responses
 mock_router_response = ({"root_cause": "cause", "fix": "fix", "explanation": "exp", "test": "test", "confidence": 0.9}, None)
@@ -14,7 +19,6 @@ mock_router_text_response = ("some text", None)
 
 # V7: generator commands now go through app.ai.guarded.guarded_ask, which
 # returns (payload, HallucinationResult) instead of (payload, meta).
-from app.ai.hallucination import HallucinationResult
 _clean_verdict = HallucinationResult(confidence=0.9, is_acceptable=True)
 
 @patch("app.handlers.comments.router")
@@ -240,11 +244,13 @@ def test_publisher_commands(mock_router, mock_gh_delete, mock_gh_put, mock_gh_po
     assert "Tests Triggered" in res
 
     # cmd_notify
-    with patch.dict(os.environ, {"DISCORD_WEBHOOK_URL": "http://discord"}):
-        with patch("app.github.notifications.send_rich_discord") as mock_send:
-            mock_send.return_value = (True, "ok")
-            res = P.cmd_notify("repo", 1, {"labels": [{"name": "bug"}]}, "token", "note")
-            assert "Notification Sent" in res
+    with (
+        patch.dict(os.environ, {"DISCORD_WEBHOOK_URL": "http://discord"}),
+        patch("app.github.notifications.send_rich_discord") as mock_send,
+    ):
+        mock_send.return_value = (True, "ok")
+        res = P.cmd_notify("repo", 1, {"labels": [{"name": "bug"}]}, "token", "note")
+        assert "Notification Sent" in res
 
     # cmd_security
     mock_gh_get.side_effect = None
@@ -285,11 +291,6 @@ def test_service_handler(mock_post, mock_dispatch, mock_perm, mock_limit, mock_c
 
 
 # --- Additional coverage tests for core and security modules ---
-
-import app.core.metrics as metrics_mod
-import app.core.thread_pool as tp_mod
-import app.security.licenses as lic_mod
-import app.core.health_check as hc_mod
 
 def test_metrics_collector():
     collector = metrics_mod.MetricsCollector()

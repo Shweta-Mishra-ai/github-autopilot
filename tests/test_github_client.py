@@ -218,9 +218,11 @@ class TestSuccessfulResponses:
 
 class TestErrorMapping:
     def test_404_says_not_found_and_names_the_path(self):
-        with patch.object(client._session, "request", return_value=_response(404)):
-            with pytest.raises(GitHubError) as exc:
-                gh_get("/repos/o/missing", "t")
+        with (
+            patch.object(client._session, "request", return_value=_response(404)),
+            pytest.raises(GitHubError) as exc,
+        ):
+            gh_get("/repos/o/missing", "t")
         assert exc.value.status_code == 404
         assert "/repos/o/missing" in str(exc.value)
 
@@ -228,39 +230,49 @@ class TestErrorMapping:
         """422 is the one a user can usually fix — a bad ref, a duplicate PR —
         so the message matters more than the code."""
         body = {"message": "Reference already exists"}
-        with patch.object(client._session, "request", return_value=_response(422, body)):
-            with pytest.raises(GitHubError) as exc:
-                gh_post("/x", "t", {})
+        with (
+            patch.object(client._session, "request", return_value=_response(422, body)),
+            pytest.raises(GitHubError) as exc,
+        ):
+            gh_post("/x", "t", {})
         assert exc.value.status_code == 422
         assert "Reference already exists" in str(exc.value)
 
     def test_422_with_an_unreadable_body_still_raises_422(self):
         r = _response(422)
         r.json.side_effect = ValueError("not json")
-        with patch.object(client._session, "request", return_value=r):
-            with pytest.raises(GitHubError) as exc:
-                gh_post("/x", "t", {})
+        with (
+            patch.object(client._session, "request", return_value=r),
+            pytest.raises(GitHubError) as exc,
+        ):
+            gh_post("/x", "t", {})
         assert exc.value.status_code == 422
 
     def test_500_raises_after_the_sessions_own_retries(self):
-        with patch.object(client._session, "request", return_value=_response(503)):
-            with pytest.raises(GitHubError) as exc:
-                gh_get("/x", "t")
+        with (
+            patch.object(client._session, "request", return_value=_response(503)),
+            pytest.raises(GitHubError) as exc,
+        ):
+            gh_get("/x", "t")
         assert exc.value.status_code == 503
 
     def test_an_unmapped_status_is_still_an_error_with_its_code(self):
         r = _response(418, text="teapot" * 100)
-        with patch.object(client._session, "request", return_value=r):
-            with pytest.raises(GitHubError) as exc:
-                gh_get("/x", "t")
+        with (
+            patch.object(client._session, "request", return_value=r),
+            pytest.raises(GitHubError) as exc,
+        ):
+            gh_get("/x", "t")
         assert exc.value.status_code == 418
 
     def test_an_unmapped_status_truncates_the_body(self):
         """A GitHub error page can be megabytes; it ends up in a log line."""
         r = _response(418, text="x" * 10_000)
-        with patch.object(client._session, "request", return_value=r):
-            with pytest.raises(GitHubError) as exc:
-                gh_get("/x", "t")
+        with (
+            patch.object(client._session, "request", return_value=r),
+            pytest.raises(GitHubError) as exc,
+        ):
+            gh_get("/x", "t")
         assert len(str(exc.value)) < 400
 
     def test_a_connection_error_becomes_a_githuberror(self):
@@ -270,18 +282,19 @@ class TestErrorMapping:
 
         with patch.object(
             client._session, "request", side_effect=requests.exceptions.ConnectionError("dns")
-        ):
-            with pytest.raises(GitHubError) as exc:
-                gh_get("/x", "t")
+        ), pytest.raises(GitHubError) as exc:
+            gh_get("/x", "t")
         assert exc.value.status_code == 0
 
 
 class TestRateLimitResponses:
     def test_429_reports_the_retry_after_delay(self):
         r = _response(429, headers={"Retry-After": "45"})
-        with patch.object(client._session, "request", return_value=r):
-            with pytest.raises(GitHubError) as exc:
-                gh_get("/x", "t")
+        with (
+            patch.object(client._session, "request", return_value=r),
+            pytest.raises(GitHubError) as exc,
+        ):
+            gh_get("/x", "t")
         assert exc.value.status_code == 429
         assert "45" in str(exc.value)
 
@@ -289,15 +302,19 @@ class TestRateLimitResponses:
         """int() on the HTTP-date form raised ValueError, and ValueError
         escapes every caller — they all catch GitHubError."""
         r = _response(429, headers={"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"})
-        with patch.object(client._session, "request", return_value=r):
-            with pytest.raises(GitHubError) as exc:
-                gh_get("/x", "t")
+        with (
+            patch.object(client._session, "request", return_value=r),
+            pytest.raises(GitHubError) as exc,
+        ):
+            gh_get("/x", "t")
         assert exc.value.status_code == 429
 
     def test_429_with_no_header_uses_a_default(self):
-        with patch.object(client._session, "request", return_value=_response(429)):
-            with pytest.raises(GitHubError) as exc:
-                gh_get("/x", "t")
+        with (
+            patch.object(client._session, "request", return_value=_response(429)),
+            pytest.raises(GitHubError) as exc,
+        ):
+            gh_get("/x", "t")
         assert exc.value.status_code == 429
 
     def test_a_secondary_rate_limit_is_its_own_exception(self):
@@ -305,33 +322,41 @@ class TestRateLimitResponses:
         This used to time.sleep(60) inside a shared pool worker."""
         body = {"message": "You have exceeded a secondary rate limit"}
         r = _response(403, body, headers={"Retry-After": "90"})
-        with patch.object(client._session, "request", return_value=r):
-            with pytest.raises(GitHubSecondaryRateLimitError) as exc:
-                gh_post("/x", "t", {})
+        with (
+            patch.object(client._session, "request", return_value=r),
+            pytest.raises(GitHubSecondaryRateLimitError) as exc,
+        ):
+            gh_post("/x", "t", {})
         assert exc.value.retry_after == 90
 
     def test_abuse_detection_is_treated_as_a_secondary_limit(self):
         body = {"message": "You have triggered an abuse detection mechanism"}
-        with patch.object(client._session, "request", return_value=_response(403, body)):
-            with pytest.raises(GitHubSecondaryRateLimitError):
-                gh_post("/x", "t", {})
+        with (
+            patch.object(client._session, "request", return_value=_response(403, body)),
+            pytest.raises(GitHubSecondaryRateLimitError),
+        ):
+            gh_post("/x", "t", {})
 
     def test_a_plain_403_is_not_a_secondary_limit(self):
         """A missing permission must not be retried as a throttle — it will
         never succeed, and the honest answer names the permission."""
         body = {"message": "Resource not accessible by integration"}
-        with patch.object(client._session, "request", return_value=_response(403, body)):
-            with pytest.raises(GitHubError) as exc:
-                gh_post("/x", "t", {})
+        with (
+            patch.object(client._session, "request", return_value=_response(403, body)),
+            pytest.raises(GitHubError) as exc,
+        ):
+            gh_post("/x", "t", {})
         assert not isinstance(exc.value, GitHubSecondaryRateLimitError)
         assert "Resource not accessible" in str(exc.value)
 
     def test_a_403_with_an_unreadable_body_still_raises_403(self):
         r = _response(403)
         r.json.side_effect = ValueError("html error page")
-        with patch.object(client._session, "request", return_value=r):
-            with pytest.raises(GitHubError) as exc:
-                gh_get("/x", "t")
+        with (
+            patch.object(client._session, "request", return_value=r),
+            pytest.raises(GitHubError) as exc,
+        ):
+            gh_get("/x", "t")
         assert exc.value.status_code == 403
 
 
@@ -412,9 +437,11 @@ class TestPagination:
         having reached the end — so a caller counting issues on a busy repo got
         a plausible-looking number that was simply wrong."""
         full = [_response(200, [{"n": i} for i in range(100)]) for _ in range(3)]
-        with patch.object(client._session, "request", side_effect=full):
-            with caplog.at_level("WARNING"):
-                gh_get_all("/repos/o/busy/issues", "t", max_pages=3)
+        with (
+            patch.object(client._session, "request", side_effect=full),
+            caplog.at_level("WARNING"),
+        ):
+            gh_get_all("/repos/o/busy/issues", "t", max_pages=3)
 
         assert any("truncated" in r.message for r in caplog.records), (
             "a truncated result must say so"
@@ -423,9 +450,8 @@ class TestPagination:
     def test_reaching_the_real_end_is_not_logged_as_truncation(self):
         """A warning that fires on the ordinary case is one people learn to
         ignore, which costs more than not having it."""
-        with self._pages([{"n": 1}]):
-            with patch.object(client.log, "warning") as warn:
-                gh_get_all("/x", "t")
+        with self._pages([{"n": 1}]), patch.object(client.log, "warning") as warn:
+            gh_get_all("/x", "t")
         assert warn.call_count == 0
 
 

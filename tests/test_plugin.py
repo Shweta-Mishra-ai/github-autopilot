@@ -84,7 +84,8 @@ class TestCommands:
 
     def test_no_hardcoded_secret_in_plugin(self):
         # The plugin must never embed a real key/token.
-        cfg_raw = open(os.path.join(ROOT, "plugin", ".mcp.json"), encoding="utf-8").read()
+        with open(os.path.join(ROOT, "plugin", ".mcp.json"), encoding="utf-8") as f:
+            cfg_raw = f.read()
         assert "Bearer ${MCP_API_KEY}" in cfg_raw
         # crude check: no long hex/base64 blobs that look like a real token
         import re

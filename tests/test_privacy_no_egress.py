@@ -20,6 +20,7 @@ then leaves the building, silently, because the bot still answered.
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import socket
 from unittest.mock import patch
@@ -118,10 +119,8 @@ def local_only(monkeypatch):
     from app.ai.circuit_breaker import get_breaker
 
     for provider in ("ollama", "groq_70b", "groq_8b", "gemini", "openrouter"):
-        try:
+        with contextlib.suppress(Exception):
             get_breaker(provider).reset()
-        except Exception:
-            pass
 
     from app.ai.router import LLMRouter
 
@@ -176,9 +175,11 @@ class TestTheGuaranteeIsStructural:
         assert names in ([], ["OllamaProvider"]), f"cloud provider in the chain: {names}"
 
     def test_selection_raises_rather_than_returning_a_cloud_provider(self, local_only):
-        with patch.object(local_only, "_get_ollama", return_value=None):
-            with pytest.raises(AllProvidersDown):
-                local_only._select_provider("code_review")
+        with (
+            patch.object(local_only, "_get_ollama", return_value=None),
+            pytest.raises(AllProvidersDown),
+        ):
+            local_only._select_provider("code_review")
 
     def test_cost_is_zero_in_local_mode(self, local_only):
         """The README states cost_usd is always 0 here. A non-zero cost would
@@ -210,10 +211,8 @@ class TestTheWatcherCanActuallySee:
         from app.ai.router import LLMRouter
 
         router = LLMRouter()
-        try:
+        with contextlib.suppress(Exception):  # blocked by the watcher, which is the point
             router.ask("system", "code", task="code_review")
-        except Exception:
-            pass  # blocked by the watcher, which is the point
 
         assert _cloud(watch_egress), (
             "the egress watcher saw nothing while a cloud provider was being "

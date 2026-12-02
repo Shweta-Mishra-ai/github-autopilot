@@ -55,10 +55,10 @@ def real_redis_module():
     happily "connects" to nothing, so every test below would pass against a
     dictionary while claiming to prove something about Redis.
 
-    Loading it from disk by path sidesteps the shadow without disturbing it for
-    anyone else.
+    Taking the fake out of sys.modules for one import resolves `redis` from
+    site-packages, and putting it straight back leaves the shadow in place for
+    everyone else.
     """
-    import importlib.util
     import sys
 
     cached = sys.modules.get("_real_redis_for_integration")
@@ -390,10 +390,12 @@ class TestIdempotencyAgainstRealRedis:
         import app.core.idempotency as idem
 
         fp = idem.make_fingerprint("delivery-ttl", "push", {})
-        idem.is_duplicate(fp)
-        matching = [k for k in live_redis.scan_iter(match="*") if "delivery-ttl" in k or True]
-        ttls = [live_redis.ttl(k) for k in matching]
-        assert any(t > 0 for t in ttls), "no dedup key carries a TTL — the set grows forever"
+        assert idem.is_duplicate(fp) is False
+        # This filtered keys with `"delivery-ttl" in k or True` — every key on
+        # the server, since the fingerprint is a hash and never contains the
+        # delivery id — so a TTL on ANY key passed it, dedup key or not.
+        ttl = live_redis.ttl(f"idem:{fp}")
+        assert ttl > 0, f"the dedup key carries no TTL ({ttl}) — the set grows forever"
 
 
 # ── Degradation ──────────────────────────────────────────────────────────────

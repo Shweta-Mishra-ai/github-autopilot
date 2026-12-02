@@ -117,9 +117,11 @@ class TestItNeverHoldsAWorkerThread:
 
     def test_a_long_reset_refuses_instead_of_sleeping(self):
         rl.update_from_headers(_headers(2, reset_at=time.time() + 1800), token="t")
-        with patch("time.sleep") as slept:
-            with pytest.raises(RuntimeError, match="rate limit exhausted"):
-                rl.check_and_wait("t")
+        with (
+            patch("time.sleep") as slept,
+            pytest.raises(RuntimeError, match="rate limit exhausted"),
+        ):
+            rl.check_and_wait("t")
         slept.assert_not_called()
 
     def test_a_short_reset_is_ridden_out(self):

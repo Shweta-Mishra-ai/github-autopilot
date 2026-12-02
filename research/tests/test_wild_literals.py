@@ -1,0 +1,118 @@
+"""Regression tests for bench_wild_literals.py, one per defect found in it
+while it was written. Each was a wrong count before it was a test.
+
+Credential-shaped values are assembled at run time: the repository scans its
+own pushes for secrets, and a literal here would be reported as one."""
+import json
+import random
+import re
+import string
+from collections import defaultdict
+
+import bench_wild_literals as wl
+
+rng = random.Random(7)
+
+
+def _alnum(n, alphabet=string.ascii_letters + string.digits):
+    return "".join(rng.choice(alphabet) for _ in range(n))
+
+
+GHP = "ghp" + "_" + _alnum(36)
+AKIA = "AK" + "IA" + _alnum(16, string.ascii_uppercase + string.digits)
+
+ANCHORS = [
+    {"id": "GL:github-pat", "provider": "github", "prefixes": ["ghp_"],
+     "search": re.compile(r"(?<![A-Za-z0-9_])(ghp_[0-9a-zA-Z]{36})", re.ASCII)},
+    {"id": "TH:Github", "provider": "github", "prefixes": ["ghp_"],
+     "search": re.compile(r"(?<![A-Za-z0-9_])(ghp_[0-9a-zA-Z]{36,40})", re.ASCII)},
+    {"id": "GL:aws-access-token", "provider": "aws", "prefixes": ["AKIA"],
+     "search": re.compile(r"(?<![A-Za-z0-9_])(AKIA[0-9A-Z]{16})", re.ASCII)},
+]
+
+
+def _occ(line):
+    by_prefix = defaultdict(list)
+    for a in ANCHORS:
+        for p in a["prefixes"]:
+            by_prefix[p].append(a)
+    prefix_re = re.compile("|".join(re.escape(p) for p in sorted(by_prefix, key=len, reverse=True)))
+    return wl.line_occurrences(line, by_prefix, prefix_re, {a["id"]: a["provider"] for a in ANCHORS})
+
+
+class TestJsonLines:
+    def test_a_unicode_line_separator_inside_a_record_does_not_split_it(self):
+        """splitlines() broke a Nosey Parker record holding U+2028 in two (a
+        crash) and dropped TruffleHog and Kingfisher records the same way (a
+        finding lost, scored as a miss)."""
+        text = json.dumps({"snippet": "a b\x0cc"}, ensure_ascii=False) + "\n" + json.dumps({"n": 1}) + "\n"
+        records = [json.loads(line) for line in wl._jsonl(text) if line.strip()]
+        assert records == [{"snippet": "a b\x0cc"}, {"n": 1}]
+
+
+class TestScratch:
+    def test_reports_go_somewhere_that_exists_whoever_calls(self, monkeypatch, tmp_path):
+        """Runners wrote under WILD_ROOT/scans, which bench_multitool_current.py
+        never creates: Gitleaks could not write its report."""
+        monkeypatch.setattr(wl, "WILD", str(tmp_path / "does-not-exist"))
+        a, b = wl._scratch(), wl._scratch()
+        import os
+
+        assert os.path.isdir(a) and os.path.isdir(b) and a != b and not os.listdir(a)
+
+
+class TestLineOccurrences:
+    def test_the_longest_match_is_the_value_and_every_type_is_listed(self):
+        kept, skipped = _occ(f'token = "{GHP}"')
+        assert [(v, tids, prov) for _s, v, tids, prov in kept] == [
+            (GHP, ["GL:github-pat", "TH:Github"], ["github"])]
+        assert not skipped
+
+    def test_a_match_followed_by_a_letter_is_part_of_a_longer_token(self):
+        kept, skipped = _occ(f"blob = {AKIA}Q{_alnum(20)}")
+        assert kept == [] and skipped["followed_by_alnum"] == 1
+
+    def test_two_literals_of_one_provider_on_a_line_are_ambiguous(self):
+        other = "ghp" + "_" + _alnum(36)
+        kept, skipped = _occ(f'pair = ["{GHP}", "{other}"]')
+        assert kept == [] and skipped["two_literals_one_provider"] == 2
+
+    def test_a_junk_substring_does_not_make_a_real_literal_one_of_two(self):
+        """The provider count included matches discarded a moment later as
+        the start of a longer token, so a real literal sharing its line with
+        one was dropped as ambiguous."""
+        junk = "ghp" + "_" + _alnum(36) + "Z" + _alnum(10)  # longer than any ghp_ type
+        kept, skipped = _occ(f'real = "{GHP}"; blob = "{junk}"')
+        assert [v for _s, v, _t, _p in kept] == [GHP]
+        assert skipped["followed_by_alnum"] == 1 and not skipped["two_literals_one_provider"]
+
+    def test_different_providers_on_one_line_are_both_kept(self):
+        kept, _ = _occ(f'cfg(aws="{AKIA}", gh="{GHP}")')
+        assert sorted(v for _s, v, _t, _p in kept) == sorted([AKIA, GHP])
+
+
+class TestSuppressionDirectives:
+    def test_each_tools_own_spelling(self):
+        for line in ('x = "v" // gitleaks:allow', "x = v  # betterleaks:allow",
+                     "x = v  # kingfisher:ignore", "x = v  // trufflehog:ignore",
+                     "x = v  # pragma: allowlist secret"):
+            assert wl._DIRECTIVE.search(line), line
+
+    def test_ordinary_words_are_not_directives(self):
+        for line in ("allowlist = []", "# ignore this test", "pragma once"):
+            assert not wl._DIRECTIVE.search(line), line
+
+
+class TestAttribution:
+    def test_every_condition_maps_to_its_occurrence(self):
+        assert wl._sid_of("/t/control/s0000012.txt") == "s0000012"
+        assert wl._sid_of("/t/line/s0000012.txt") == "s0000012"
+        assert wl._sid_of("/t/file/s0000012/config.yaml") == "s0000012"
+        assert wl._sid_of("/t/file/s0000012/.env") == "s0000012"
+        assert wl._sid_of("/t/other/x.txt") is None
+
+    def test_only_a_rule_naming_the_provider_is_a_detection(self):
+        o = {"types": ["GL:github-pat"]}
+        assert wl.detected(o, "gitleaks", ["github-pat"])
+        assert not wl.detected(o, "gitleaks", ["generic-api-key"])
+        assert not wl.detected(o, "gitleaks", [])

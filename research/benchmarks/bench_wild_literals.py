@@ -275,6 +275,59 @@ _TEST_PATH = re.compile(r"(?i)(^|/)(tests?|spec|specs|__tests__|fixtures?|testda
                         r"README|\.example|\.sample|\.template")
 
 
+# A line that tells a scanner to skip it. Such a line is no test of where a
+# credential ends: Gitleaks reported values in their control line and not on
+# lines ending "// gitleaks:allow". Each tool's own spelling, from its source
+# or binary: Gitleaks and Betterleaks gitleaks:allow, Betterleaks also
+# betterleaks:allow, Kingfisher kingfisher:ignore, TruffleHog
+# trufflehog:ignore, detect-secrets "pragma: allowlist secret". (detect-secrets'
+# "nextline" form acts on the following line, which a one-line file lacks.)
+_DIRECTIVE = re.compile(
+    r"(?i)gitleaks:allow|betterleaks:allow|kingfisher:ignore|trufflehog:ignore|"
+    r"pragma:\s*allowlist\s+secret")
+
+
+def line_occurrences(line, by_prefix, prefix_re, provider_of):
+    """The literals on one line, as [(start, value, type ids, providers)], and
+    a Counter of the reasons a match on it was not kept. At each start the
+    longest match is the value; every type matching there is listed."""
+    skipped = Counter()
+    found = defaultdict(lambda: ["", []])  # start -> [longest value, types]
+    for p in {m.group(0) for m in prefix_re.finditer(line)}:
+        for a in by_prefix[p]:
+            for m in a["search"].finditer(line):
+                s, v = m.start(1), m.group(1)
+                cur = found[s]
+                if len(v) > len(cur[0]):
+                    cur[0] = v
+                if a["id"] not in cur[1]:
+                    cur[1].append(a["id"])
+    provs = Counter()
+    per_start = []
+    for s, (v, tids) in sorted(found.items()):
+        e = s + len(v)
+        # Followed by a letter or digit, the match is the start of a
+        # longer token (AKIA + 16 inside a base64 blob), not a
+        # credential written as one.
+        if e < len(line) and line[e].isascii() and line[e].isalnum():
+            skipped["followed_by_alnum"] += 1
+            continue
+        prov = sorted({provider_of[t] for t in tids})
+        per_start.append((s, v, sorted(tids), prov))
+        # Counted only over credentials written as one: a junk substring of a
+        # provider's shape used to make a real literal on the same line
+        # "one of two" and drop it.
+        for pv in prov:
+            provs[pv] += 1
+    kept = []
+    for s, v, tids, prov in per_start:
+        if any(provs[pv] > 1 for pv in prov):
+            skipped["two_literals_one_provider"] += 1
+            continue
+        kept.append((s, v, tids, prov))
+    return kept, skipped
+
+
 def stage_extract():
     anchors = anchor_types()
     by_prefix = defaultdict(list)
@@ -282,6 +335,7 @@ def stage_extract():
         for p in a["prefixes"]:
             by_prefix[p].append(a)
     prefix_re = re.compile("|".join(re.escape(p) for p in sorted(by_prefix, key=len, reverse=True)))
+    provider_of = {a["id"]: a["provider"] for a in anchors}
     status = json.load(open(_p("fetch_status.json")))["per_blob"]
     recs = [json.loads(line) for line in open(_p("manifest.jsonl"))]
     occ, values = [], {}
@@ -307,36 +361,9 @@ def stage_extract():
             if len(line) > MAX_LINE:
                 skipped["long_line"] += 1
                 continue
-            found = defaultdict(lambda: ["", []])  # start -> [longest value, types]
-            for p in {m.group(0) for m in prefix_re.finditer(line)}:
-                for a in by_prefix[p]:
-                    for m in a["search"].finditer(line):
-                        s, v = m.start(1), m.group(1)
-                        cur = found[s]
-                        if len(v) > len(cur[0]):
-                            cur[0] = v
-                        if a["id"] not in cur[1]:
-                            cur[1].append(a["id"])
-            if not found:
-                continue
-            provs = Counter()
-            per_start = []
-            for s, (v, tids) in sorted(found.items()):
-                prov = sorted({a["provider"] for a in anchors if a["id"] in tids})
-                per_start.append((s, v, sorted(tids), prov))
-                for pv in prov:
-                    provs[pv] += 1
-            for s, v, tids, prov in per_start:
-                e = s + len(v)
-                # Followed by a letter or digit, the match is the start of a
-                # longer token (AKIA + 16 inside a base64 blob), not a
-                # credential written as one.
-                if e < len(line) and line[e].isascii() and line[e].isalnum():
-                    skipped["followed_by_alnum"] += 1
-                    continue
-                if any(provs[pv] > 1 for pv in prov):
-                    skipped["two_literals_one_provider"] += 1
-                    continue
+            kept, why = line_occurrences(line, by_prefix, prefix_re, provider_of)
+            skipped.update(why)
+            for s, v, tids, prov in kept:
                 key = (v, line)
                 if key in seen_key:
                     o = occ[seen_key[key]]
@@ -355,6 +382,7 @@ def stage_extract():
                     "precede": follow_class(line[s - 1] if s > 0 else ""),
                     "last_char": v[-1], "length": len(v),
                     "test_or_doc_path": bool(_TEST_PATH.search(rec["path"])),
+                    "suppression_directive": bool(_DIRECTIVE.search(line)),
                     "n_copies": 1, "_repos": {rec["repo"]},
                 })
     for o in occ:
@@ -410,6 +438,24 @@ def _sid_of(path):
     return m.group(1) if m else None
 
 
+def _scratch():
+    """A private temporary directory for one scanner run's report or datastore.
+    Runs used to write under WILD_ROOT/scans, which does not exist when another
+    harness (bench_multitool_current.py) calls these runners."""
+    import tempfile
+
+    return tempfile.mkdtemp(prefix="wild_run_")
+
+
+def _jsonl(text):
+    """The lines of a JSON-lines stream. Split on "\\n" only: str.splitlines()
+    also splits on U+2028, \\x0c and other separators that may sit unescaped
+    inside a JSON string, and a real line of code holding one broke the record
+    in two -- a crash for Nosey Parker, a silently dropped finding (counted as a
+    miss) for TruffleHog and Kingfisher."""
+    return text.split("\n")
+
+
 def _files(tree):
     for root, _dirs, files in os.walk(tree):
         for f in files:
@@ -429,7 +475,7 @@ def run_autopilot(tree, subject, condition):
         sid = _sid_of(fp)
         if sid:
             paths[sid] = (fp, occ.get(sid, "app/settings.py"))
-    job = _p("scans", f"_ap_job_{os.getpid()}.json")
+    job = os.path.join(_scratch(), "ap_job.json")
     json.dump(paths, open(job, "w"))
     code = (
         "import json,sys,logging; logging.disable(logging.CRITICAL)\n"
@@ -443,12 +489,12 @@ def run_autopilot(tree, subject, condition):
         "    out[sid] = sorted({f.pattern_name for f in scan_diff(diff, file_path=rel)})\n"
         "print(json.dumps(out))\n")
     p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
-    os.remove(job)
+    shutil.rmtree(os.path.dirname(job), ignore_errors=True)
     return {k: set(v) for k, v in json.loads(p.stdout).items()}
 
 
 def run_gitleaks(tree, binary, config=None, subcommand="detect"):
-    rep = _p("scans", f"_gl_{os.getpid()}.json")
+    rep = os.path.join(_scratch(), "gitleaks_report.json")
     if subcommand == "detect":
         cmd = [binary, "detect", "--source", tree, "--no-git"]
     else:
@@ -461,7 +507,7 @@ def run_gitleaks(tree, binary, config=None, subcommand="detect"):
         sid = _sid_of(f.get("File", ""))
         if sid:
             out[sid].add(f.get("RuleID", "?"))
-    os.remove(rep)
+    shutil.rmtree(os.path.dirname(rep), ignore_errors=True)
     return out
 
 
@@ -471,7 +517,7 @@ def run_trufflehog(tree, binary, runs=3):
         p = subprocess.run([binary, "filesystem", tree, "--json", "--no-verification",
                             "--no-update"], capture_output=True, text=True, timeout=14400)
         out = defaultdict(set)
-        for line in p.stdout.splitlines():
+        for line in _jsonl(p.stdout):
             try:
                 rec = json.loads(line)
             except ValueError:
@@ -490,15 +536,14 @@ def run_trufflehog(tree, binary, runs=3):
 
 
 def run_noseyparker(tree, binary):
-    ds = _p("scans", f"_np_{os.getpid()}.ds")
-    shutil.rmtree(ds, ignore_errors=True)
+    ds = os.path.join(_scratch(), "np.ds")
     subprocess.run([binary, "scan", "--datastore", ds, tree, "-q"],
                    capture_output=True, check=True, timeout=14400)
     p = subprocess.run([binary, "report", "--datastore", ds, "--format", "jsonl",
                         "--max-matches=0", "--max-provenance=0", "--suppress-redundant=false"],
                        capture_output=True, text=True, check=True, timeout=14400)
     out = defaultdict(set)
-    for line in p.stdout.splitlines():
+    for line in _jsonl(p.stdout):
         if not line.strip():
             continue
         rec = json.loads(line)
@@ -507,7 +552,7 @@ def run_noseyparker(tree, binary):
                 sid = _sid_of(prov.get("path"))
                 if sid:
                     out[sid].add(m["rule_text_id"])
-    shutil.rmtree(ds, ignore_errors=True)
+    shutil.rmtree(os.path.dirname(ds), ignore_errors=True)
     return out
 
 
@@ -516,7 +561,7 @@ def run_kingfisher(tree, binary):
                         "--no-dedup", "--no-update-check", "-q"],
                        capture_output=True, text=True, timeout=14400)
     out = defaultdict(set)
-    for line in p.stdout.splitlines():
+    for line in _jsonl(p.stdout):
         try:
             rec = json.loads(line)
         except ValueError:
@@ -579,7 +624,10 @@ def tool_configs():
             sub = "detect" if name.startswith("gitleaks@8.21") else "dir"
             cfgs[name] = ("gitleaks", lambda t, c, binary=binary, path=path, sub=sub:
                           run_gitleaks(t, f"{b}/{binary}", os.environ[path], sub))
-    for name, var in (("trufflehog@3.82.13+R", "TH_R_BIN"), ("trufflehog@3.100.1+R", "TH100_R_BIN")):
+    # The unmodified source build stands beside its repair: the repair is
+    # measured against a build of the same source, which must equal the release.
+    for name, var in (("trufflehog@3.82.13+R", "TH_R_BIN"), ("trufflehog@3.100.1+R", "TH100_R_BIN"),
+                      ("trufflehog@3.100.1-src", "TH100_SRC_BIN")):
         if os.environ.get(var):
             cfgs[name] = ("trufflehog", lambda t, c, var=var: run_trufflehog(t, os.environ[var])[0])
     return cfgs
@@ -650,9 +698,12 @@ GITLEAKS_ACCEPTED = rw.GITLEAKS_ACCEPTED  # EOL, quote, whitespace, ';', '|'
 
 def stage_analyse():
     occ = [json.loads(line) for line in open(_p("occurrences.jsonl"))]
+    n_directive = sum(o.get("suppression_directive", False) for o in occ)
+    occ = [o for o in occ if not o.get("suppression_directive", False)]
     by_sid = {f"s{int(o['id'][1:]):07d}": o for o in occ}
     out = {"design": __doc__.strip().splitlines()[0],
            "n_occurrences": len(occ),
+           "excluded_suppression_directive": n_directive,
            "n_files": len({o["blob"] for o in occ}),
            "n_repositories": len({o["repo"] for o in occ}),
            "n_providers": len({p for o in occ for p in o["providers"]}),

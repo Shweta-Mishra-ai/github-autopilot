@@ -616,8 +616,8 @@
       "id": "app.core.redaction",
       "path": "app/core/redaction.py",
       "layer": "core",
-      "loc": 203,
-      "functions": 4,
+      "loc": 317,
+      "functions": 9,
       "classes": 0,
       "is_package": false,
       "fan_in": 10,
@@ -890,7 +890,7 @@
       "functions": 8,
       "classes": 0,
       "is_package": false,
-      "fan_in": 4,
+      "fan_in": 5,
       "fan_out": 0,
       "external_deps": [
         "__future__",
@@ -1395,12 +1395,12 @@
       "id": "app.handlers.pull_request.review",
       "path": "app/handlers/pull_request/review.py",
       "layer": "handlers",
-      "loc": 751,
-      "functions": 11,
+      "loc": 826,
+      "functions": 12,
       "classes": 0,
       "is_package": false,
       "fan_in": 1,
-      "fan_out": 15,
+      "fan_out": 16,
       "external_deps": [
         "__future__"
       ]
@@ -1417,6 +1417,22 @@
       "fan_out": 1,
       "external_deps": [
         "__future__",
+        "re"
+      ]
+    },
+    {
+      "id": "app.handlers.pull_request.rule_checks",
+      "path": "app/handlers/pull_request/rule_checks.py",
+      "layer": "handlers",
+      "loc": 178,
+      "functions": 4,
+      "classes": 1,
+      "is_package": false,
+      "fan_in": 2,
+      "fan_out": 1,
+      "external_deps": [
+        "__future__",
+        "dataclasses",
         "re"
       ]
     },
@@ -1557,12 +1573,12 @@
       "id": "app.mcp.handlers",
       "path": "app/mcp/handlers.py",
       "layer": "mcp",
-      "loc": 612,
+      "loc": 626,
       "functions": 12,
       "classes": 0,
       "is_package": false,
       "fan_in": 1,
-      "fan_out": 11,
+      "fan_out": 12,
       "external_deps": [
         "logging",
         "os",
@@ -1631,9 +1647,9 @@
       "id": "app.security.enhanced_secrets",
       "path": "app/security/enhanced_secrets.py",
       "layer": "security",
-      "loc": 1122,
-      "functions": 26,
-      "classes": 1,
+      "loc": 1189,
+      "functions": 28,
+      "classes": 2,
       "is_package": false,
       "fan_in": 5,
       "fan_out": 0,
@@ -1641,7 +1657,8 @@
         "dataclasses",
         "logging",
         "math",
-        "re"
+        "re",
+        "typing"
       ]
     },
     {
@@ -3456,6 +3473,11 @@
     },
     {
       "source": "app.handlers.pull_request.review",
+      "target": "app.handlers.pull_request.rule_checks",
+      "kind": "import"
+    },
+    {
+      "source": "app.handlers.pull_request.review",
       "target": "app.intelligence.memory",
       "kind": "runtime"
     },
@@ -3463,6 +3485,11 @@
       "source": "app.handlers.pull_request.risk",
       "target": "app.handlers.pull_request.classify",
       "kind": "runtime"
+    },
+    {
+      "source": "app.handlers.pull_request.rule_checks",
+      "target": "app.github.patch_parser",
+      "kind": "import"
     },
     {
       "source": "app.handlers.push",
@@ -3647,6 +3674,11 @@
     {
       "source": "app.mcp.handlers",
       "target": "app.handlers.pull_request.analysis",
+      "kind": "runtime"
+    },
+    {
+      "source": "app.mcp.handlers",
+      "target": "app.handlers.pull_request.rule_checks",
       "kind": "runtime"
     },
     {
@@ -3921,9 +3953,9 @@
     }
   ],
   "stats": {
-    "modules": 106,
-    "edges": 436,
-    "total_loc": 30018,
+    "modules": 107,
+    "edges": 439,
+    "total_loc": 30466,
     "layers": [
       "ai",
       "core",
@@ -3962,7 +3994,7 @@
       },
       {
         "id": "app.security.enhanced_secrets",
-        "loc": 1122,
+        "loc": 1189,
         "fan_in": 5,
         "fan_out": 0
       },

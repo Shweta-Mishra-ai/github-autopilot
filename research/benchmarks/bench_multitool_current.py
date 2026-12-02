@@ -90,7 +90,8 @@ def corpus_digest(workdir, meta):
 def compact(rec):
     return {"expected_rule": rec["expected_rule"], "covered": rec["covered"],
             "label_matched": rec["label_matched"],
-            "retention": {c: v["paired_retention"] for c, v in rec["cells"].items()}}
+            # An uncovered type has no cells: there is no expected rule to retain.
+            "retention": {c: v["paired_retention"] for c, v in rec.get("cells", {}).items()}}
 
 
 def main(only=None):
@@ -137,6 +138,10 @@ def main(only=None):
             }
             print(f"{name}: {out['tools'][name]['label_matched_total']} label-matched, "
                   f"{wall}s", file=sys.stderr)
+            # Partial results survive a later configuration's failure.
+            if os.environ.get("PARTIAL_OUT"):
+                with open(os.environ["PARTIAL_OUT"], "w") as fh:
+                    json.dump(out, fh)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     return out

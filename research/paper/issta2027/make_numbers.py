@@ -206,6 +206,17 @@ def current(n):
     if r2:
         assert r2["corpus_sha256"] == cb["corpus_sha256"], "R2P ran on a different corpus"
         cb["tools"].update(r2["tools"])
+        # What widening adds: types newly label-matched (values another table
+        # declares wider than the rule, now reported truncated at the first
+        # character outside the rule's alphabet). Named in the text.
+        for base, rep, expect in (("gitleaks@8.30.1", "gitleaks@8.30.1+R2P",
+                                   ["KF:betterleaks.etsy-open-api-key", "TH:square"]),
+                                  ("betterleaks@1.10.1", "betterleaks@1.10.1+R2P", ["TH:square"])):
+            x, y = cb["tools"][base]["per_type"], cb["tools"][rep]["per_type"]
+            gained = sorted(t for t in x if y[t]["label_matched"] and not x[t]["label_matched"])
+            lost = [t for t in x if x[t]["label_matched"] and not y[t]["label_matched"]]
+            assert gained == expect and not lost, (rep, gained, lost)
+            n[f"{CURRENT[rep]}.gained"] = str(len(gained))
     n["cur.files"] = th(cb["n_files"])
     t = cb["tools"]
     # The source build stands in for the release only because they agree type for type.
@@ -248,6 +259,12 @@ WILD_TOOLS = {"autopilot@38b2013": "AP", "gitleaks@8.21.2": "GL", "trufflehog@3.
               "betterleaks@1.10.1+R": "BLcR", "trufflehog@3.100.1+R": "THcR",
               "trufflehog@3.100.1-src": "THcSrc", "autopilot@current": "APc",
               "gitleaks@8.30.1+R2P": "GLcR2", "betterleaks@1.10.1+R2P": "BLcR2"}
+
+
+SAFE = {"&": "amp", "\\": "backslash", ")": "paren", ",": "comma", "%": "percent", ".": "dot",
+        "quote": "quote", "EOL": "eol", "whitespace": "ws", ";": "semi", "]": "bracket",
+        "}": "brace", "/": "slash", "+": "plus", ":": "colon", "@": "at", "-": "hyphen",
+        "_": "under", "<": "lt", ">": "gt", "|": "pipe", "=": "eq", "$": "dollar", "[": "lbracket"}
 
 
 def wild(n):
@@ -310,6 +327,15 @@ def wild(n):
                 n[f"w.{s}.restored.ci"] = ci_pct(rs["cluster95"])
         hy = t["hyphen_terminated"]
         n[f"w.{s}.hyphen.n"], n[f"w.{s}.hyphen.miss"] = th(hy["n"]), th(hy["misses"])
+        # misses and one-character-edit restorations, by the character after the value
+        for cls, v in t["by_follow"].items():
+            k = SAFE.get(cls)
+            if k:
+                n[f"w.{s}.fc.{k}.n"], n[f"w.{s}.fc.{k}.miss"] = th(v["n"]), th(v["context_misses"])
+        for cls, v in t["follow_edit_by_class"].items():
+            k = SAFE.get(cls)
+            if k:
+                n[f"w.{s}.fc.{k}.restored"] = th(v["restored_by_edit"])
         fe = t["file_name_effect"]
         n[f"w.{s}.fileLost"], n[f"w.{s}.fileGained"] = th(fe["lost_by_file_name"]), th(fe["gained_by_file_name"])
     for name, per_cond in w.get("build_vs_release", {}).items():

@@ -1,0 +1,12 @@
+{
+  "source": "kingfisher-2.20.0 rules list --format json (built-in rules of the release binary)",
+  "n_rules": 503,
+  "by_namespace": {
+    "betterleaks": 472,
+    "kingfisher": 5,
+    "veles": 26
+  },
+  "ending_in_betterleaks_terminator": 334,
+  "terminator": "(?:\\\\?['\"\\x60]|[\\s;]|\\\\[nr]|$)",
+  "sha256_of_listing": "efb8b51069e3b99485ca0816c8dc4999652cd2a446bac1510afcdc8a24796a8a"
+}

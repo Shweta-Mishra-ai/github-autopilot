@@ -92,13 +92,14 @@ credentials do.
 
 | Point | Response | Where |
 |---|---|---|
-| W1 | **A metamorphic test on real values**: thousands of provider-format literals from public code (code search, commit-pinned, blob-hash verified); each scanned in its real line and in the battery's canonical line, so a miss in situ with a detection in the control is caused by the context, on a value someone wrote. | `benchmarks/bench_wild_literals.py`, new RQ |
+| W1 | **A paired metamorphic test on real values**: provider-format literals from public code (code search by prefix, commit-pinned, blob-hash verified), each scanned in the battery's canonical line and in its real line. Two one-change interventions (only the character after the value replaced; only the text before it replaced) attribute every context miss to one side, so the claim is causal, not a correlation between misses and following characters. Reported on all occurrences, outside test/documentation paths, and per distinct value (a documentation example copied into many repositories counts once). | `benchmarks/bench_wild_literals.py`; RQ2 |
 | W2 | Six scanners, five widely used; the author's scanner is one of six, anonymised for review, and no RQ is specific to it. | Study design |
-| W3 | Related work on regex test generation and regex bugs added and positioned: the delta is the rule-level oracle over a rule *table*, context as the treatment, and inheritance across tools. Every new reference verified before citing. | Related work |
-| W4 | **Needs the author**: file the four upstream drafts (`upstream/`) before submission, and report their status. Without it, this weakness stands. | Author action |
-| W5 | Current releases measured (Gitleaks 8.30.1, TruffleHog 3.100.1, Kingfisher 2.20.0, Betterleaks 1.10.1), in the real-value study and the reproducer matrix. | RQ on current releases |
-| W6 | Four RQs; the coverage ranking shrinks to a paragraph; the bot's operational data and LLM layer leave the paper. | Whole paper |
-| W7 | The real-value study is paired: both conditions use the same oracle, so an oracle error shifts both and cannot create a context effect. | Threats |
-| W8 | The final-character distribution is measured on real literals instead of assumed. | Real-value study |
-| W9 | Replaced by literals of real provider formats, by following character. | Real-value study |
-| Repro | The published six-scanner battery was re-executed from scratch in a fresh environment on 2026-12-02 and reproduced every number (wall times aside). | Data availability |
+| W3 | Positioned against regex test generation (EGRET, MutRex) and regex testing/bug studies (Wang & Stolee 2018; Wang et al. 2022; Davis et al. 2019, two papers): the input is a (credential, context) pair, the oracle needs no specification of the intended language, and the unit is a whole table through a scanner's pipeline. Every reference checked against a bibliographic source before citing. | Related work |
+| W4 | **Needs the author**: the four drafts in `upstream/` are updated for the current releases (reproducers re-run on Gitleaks 8.30.1, Betterleaks 1.10.1, Kingfisher 2.20.0, TruffleHog 3.100.1); file them before submission and report their status. Without it, this weakness stands. | Author action; Discussion |
+| W5 | The **whole battery** (745,840 files) re-run on the current releases, not only reproducers: the defects persist at the same scale. | RQ3, Table `tab:current` |
+| W6 | Four RQs; the coverage ranking is gone from the paper (it stays in the package); the bot's operational data and LLM layer are not in it. | Whole paper |
+| W7 | Paired design: both conditions use the same oracle, so an oracle error shifts both and cannot create a context effect. | Method, Threats |
+| W8 | The final-character distribution is measured on real values: the share of values ending in `-` among types whose format admits it, with an interval, against the uniform model's 1/64. | RQ2 |
+| W9 | The credential-shaped-token proxy is replaced by literals of real provider formats. | RQ2 |
+| Repairs | Two repairs per Gitleaks-lineage table: the delimiter allowlist (R1P) and an alphabet complement (R2P), both proven widen-only by test, both checked on the battery, the real values and 9.87M lines of real code (no finding added or removed for Gitleaks 8.30.1 or Betterleaks 1.10.1). TruffleHog's repair checked the same way; its 2-finding difference on real code is the release's own nondeterminism (12-run evidence in the package). | RQ4 |
+| Repro | The published six-scanner battery was re-executed from scratch on 2026-12-02 and reproduced every number (wall times aside); TruffleHog source builds use the release's own toolchain, read from its build info, and match it file for file. | Data availability |

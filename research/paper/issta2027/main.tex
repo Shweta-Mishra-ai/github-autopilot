@@ -306,7 +306,15 @@ trailing hyphen & \nm{prev.TH.trailing_hyphen} / \nm{prev.TH.trailing_hyphen.of}
 \section{Discussion}
 \label{sec:discussion}
 
-\PENDING{discussion}
+\textbf{Fixtures hold the deciding variable constant.} Every scanner in this study passes its own tests, and every defect here is invisible to them for the same reason: a fixture writes a credential once, in the position its author had in mind, and an anchoring construct takes effect only where the credential meets its surroundings. Boundary-mutation testing needs nothing from a rule's author beyond the expression already written---the values come from the rule, the contexts are shared by every rule, and the oracle is the rule itself---so it can run in a rule table's own continuous integration and fail the commit that adds a rule ending in an allowlist that rejects \chr{)}.
+
+\textbf{Rule tables are a supply chain.} The Kingfisher result is the one a single-tool study cannot produce. Its maintainers imported a table, translated it to another engine and filtered it with their own logic, and the defect arrived intact, at the same scale. A boundary assumption is data, not code: it travels wherever the table does, and so does its repair. The fix for Kingfisher's misses is a fix to Betterleaks' table.
+
+\textbf{Allowlists end where the author's imagination ends.} The battery tested the delimiters its authors thought of, and the repair that adds them (R1P) removes every failure the battery shows in a rule that uses the shared group. Real values put credentials before characters the battery never tried---a \chr{\%} in a URL-encoded string, a \chr{.} ending a sentence in documentation---and an allowlist that has been extended once can still miss the next delimiter. Ending a credential where its own alphabet ends, as some Nosey Parker rules do, has no list to complete: it accepts every character the credential cannot contain. Both repairs leave every finding on \nm{rc.linesM} million lines of real code unchanged (\S\ref{sec:rq4}); only the alphabet form is closed under delimiters nobody listed.
+
+\textbf{A repair is a hypothesis.} Two of our own repair attempts were wrong before they were validated: AP's first candidate rejected a credential followed by a hyphen that the original accepted, and a first alphabet terminator for Gitleaks rejected a quote that the original accepted, because one rule's alphabet contains a quote. Requiring every repair to accept whatever the original accepts, and checking real code for findings added \emph{and} removed, turned both into failures a test could see.
+
+\textbf{Upstream.} \PENDING{report the status of the four upstream reports (author action: file research/upstream/ drafts before submission)}
 
 \section{Threats to Validity}
 \label{sec:threats}

@@ -28,3 +28,12 @@ trufflehog-repaired 3.100.1   6b3754dee8ad1083c9797c23241e9fd9fbb1e17ade5885f259
 # and that build did not, identically in both conditions; the release is deterministic
 # on these trees (two runs, 0 files differ). Its results are not used.
 #   trufflehog-src (go1.26.0, cgo)  7fb9df0a11f0a85441b09a9743e0cd314ef067d4cb0d81c28d3898bbe2c874c9
+#
+# The subject's scanner, current: commit 36f2dd4 of the application (branch for
+# release 7.3.0), not main (29ab6f0). On main the scanner did not finish on the
+# real-value trees: its _STRING_LITERAL pattern backtracks exponentially on an
+# unclosed string of escapes, and two one-change variants of real lines hit it
+# (> 5 s each, unbounded). 36f2dd4 has the same 48 rules (PATTERNS identical)
+# and fixes that pattern; on all 16,172 control and real lines the two
+# versions report the same rules for every file (0 files differ).
+autopilot-current   36f2dd4   (git worktree of the application repository)

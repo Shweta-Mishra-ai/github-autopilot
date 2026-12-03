@@ -63,6 +63,7 @@ Stages (each reads the previous one's output):
   build   -> trees/{control,line,file,follow,lead}
   scan    -> scans/<tool>.json     one entry per configured tool/version
   analyse -> stdout (JSON)         the numbers the paper reports
+  export  -> per-occurrence records, publishable (no value, no location)
   clean   -> deletes files/, trees/ and values.jsonl
 Run: python bench_wild_literals.py <stage>
 """
@@ -922,6 +923,36 @@ def stage_analyse():
     print(json.dumps(out, indent=2))
 
 
+def stage_export(dest):
+    """Per-occurrence records for re-analysis, safe to publish: no value, no
+    hash of one, and no repository, commit, path or line number -- nothing
+    that locates a credential. Each scanner's outcome is one character per
+    condition (CONDITIONS order): 1 detected under a rule naming the
+    provider, 0 not, - no file in that condition (follow, when the value ends
+    its line)."""
+    import gzip
+
+    occ = [json.loads(line) for line in open(_p("occurrences.jsonl"))]
+    scans = {fn[:-5]: json.load(open(_p("scans", fn))) for fn in sorted(os.listdir(_p("scans")))
+             if fn.endswith(".json") and not fn.startswith("_")}
+    with gzip.open(dest, "wt") as fh:
+        for o in occ:
+            sid = f"s{int(o['id'][1:]):07d}"
+            rec = {"id": o["id"], "providers": o["providers"], "types": o["types"],
+                   "follow": o["follow"], "precede": o["precede"],
+                   "ends_in_hyphen": o["last_char"] == "-", "length": o["length"],
+                   "test_or_doc_path": o["test_or_doc_path"],
+                   "suppression_directive": o.get("suppression_directive", False),
+                   "value_group": o.get("value_group"), "n_copies": o["n_copies"],
+                   "n_repos": o["n_repos"], "outcomes": {}}
+            for name, res in scans.items():
+                rec["outcomes"][name] = "".join(
+                    "-" if c == "follow" and o["follow"] == "EOL" else
+                    str(int(detected(o, res["kind"], res[c].get(sid, [])))) for c in CONDITIONS)
+            fh.write(json.dumps(rec) + "\n")
+    print(f"exported {len(occ)} occurrences x {len(scans)} scanners to {dest}", file=sys.stderr)
+
+
 def stage_clean():
     for d in ("files", "trees"):
         shutil.rmtree(_p(d), ignore_errors=True)
@@ -934,7 +965,8 @@ if __name__ == "__main__":
     stage = sys.argv[1] if len(sys.argv) > 1 else ""
     fns = {"search": stage_search, "fetch": stage_fetch, "extract": stage_extract,
            "build": stage_build, "analyse": stage_analyse, "clean": stage_clean,
-           "scan": lambda: stage_scan(sys.argv[2:] or None)}
+           "scan": lambda: stage_scan(sys.argv[2:] or None),
+           "export": lambda: stage_export(sys.argv[2])}
     if stage not in fns:
         sys.exit(__doc__)
     fns[stage]()

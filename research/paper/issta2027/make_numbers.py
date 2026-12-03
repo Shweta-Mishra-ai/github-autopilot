@@ -394,6 +394,18 @@ def wild(n):
                                           if c not in listed))
         fe = t["file_name_effect"]
         n[f"w.{s}.fileLost"], n[f"w.{s}.fileGained"] = th(fe["lost_by_file_name"]), th(fe["gained_by_file_name"])
+    # The published per-occurrence records must re-derive the analysis.
+    rp = os.path.join(RES, "wild_occurrences.jsonl.gz")
+    if os.path.exists(rp):
+        import gzip
+        recs = [json.loads(x) for x in gzip.open(rp, "rt")]
+        recs = [r for r in recs if not r["suppression_directive"]]
+        assert len(recs) == w["n_occurrences"]
+        for name, t in w["tools"].items():
+            out = [r["outcomes"][name] for r in recs]
+            cov = sum(o[0] == "1" for o in out)
+            miss = sum(o[:2] == "10" for o in out)
+            assert (cov, miss) == (t["covered_in_control"], t["context_misses"]), name
     cs = load("wild_corpus_stats.json")
     if cs:
         n["w.prefixes"], n["w.requests"] = th(cs["n_prefixes_searched"]), th(cs["n_search_requests"])

@@ -616,7 +616,7 @@
       "id": "app.core.redaction",
       "path": "app/core/redaction.py",
       "layer": "core",
-      "loc": 317,
+      "loc": 320,
       "functions": 9,
       "classes": 0,
       "is_package": false,
@@ -1647,7 +1647,7 @@
       "id": "app.security.enhanced_secrets",
       "path": "app/security/enhanced_secrets.py",
       "layer": "security",
-      "loc": 1189,
+      "loc": 1193,
       "functions": 28,
       "classes": 2,
       "is_package": false,
@@ -3955,7 +3955,7 @@
   "stats": {
     "modules": 107,
     "edges": 439,
-    "total_loc": 30466,
+    "total_loc": 30473,
     "layers": [
       "ai",
       "core",
@@ -3994,7 +3994,7 @@
       },
       {
         "id": "app.security.enhanced_secrets",
-        "loc": 1189,
+        "loc": 1193,
         "fan_in": 5,
         "fan_out": 0
       },
@@ -4023,10 +4023,10 @@
         "fan_out": 4
       },
       {
-        "id": "app.ai.circuit_breaker",
-        "loc": 219,
-        "fan_in": 15,
-        "fan_out": 2
+        "id": "app.core.redaction",
+        "loc": 320,
+        "fan_in": 10,
+        "fan_out": 1
       }
     ],
     "collisions": {},

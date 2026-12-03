@@ -21,13 +21,13 @@
 
 \begin{document}
 
-\title{Where Does a Secret End? Testing the Boundaries of Secret Scanners on Generated and Real Credentials}
+\title{Where Does a Secret End? Boundary Defects That Make Secret Scanners Miss Real Credentials}
 
 \author{Anonymous Author(s)}
 \affiliation{\institution{Anonymous Institution}\country{}}
 
 \begin{abstract}
-Secret scanners find credentials in source code with tables of regular expressions, and every rule in such a table must decide where a credential ends. Rule tables are tested by example, with each credential written in one canonical position, so that decision is never exercised. We present \emph{boundary-mutation testing}: credentials are generated from each rule's own expression, embedded in the contexts real code puts them in, and judged by a rule-level metamorphic oracle. To ask whether what it finds matters for credentials people write, we pair it with a metamorphic test on real values: each provider-format literal found in public code is scanned in a canonical line and in the line where it was written, and one-change interventions locate the cause of every miss. Across six scanners and \nm{types} credential types, every large defect comes from one of two ways of ending a credential. An explicit allowlist of terminating characters, in Gitleaks, misses a credential followed by \chr{)}, \chr{,} or \chr{\&}, and Kingfisher inherits the defect through an imported rule table; an implicit word-boundary anchor, in TruffleHog, misses a credential that ends in a hyphen. On \nm{w.occ} real values from \nm{w.repos} repositories, Gitleaks misses \nm{w.GLc.rate} of the values it reports in a canonical line when they appear where they were written, and changing only the character after the value restores every one of them. Both defects persist in the current releases. Repairs that only widen what a rule accepts remove them from the battery, recover up to \nm{w.GLcR2.recoveredShare} of those real misses without losing a single detection, and add or remove no finding on \nm{rc.linesM} million lines of real code.
+Secret scanners find credentials in source code with tables of regular expressions, and every rule must decide where a credential ends. We show that this decision makes widely used scanners miss credentials that people actually wrote, and that their own tests cannot notice. We collected \nm{w.occ} credential values of real provider formats from \nm{w.repos} public repositories and scanned each twice: in a canonical line, and in the line where it was written. Gitleaks misses \nm{w.GLc.rate} of the values it reports in the canonical line, Betterleaks and Kingfisher \nm{w.KFc.rate}--\nm{w.BLc.rate}, and replacing only the character after the value restores \nm{w.BLc.restored.share}--\nm{w.GLc.restored.share} of those misses. To explain the misses and find them across whole rule tables, \emph{boundary-mutation testing} generates credentials from each rule's own expression, embeds them in the contexts real code uses, and judges each outcome with a rule-level metamorphic oracle. Across eight scanners and \nm{types} credential types, three ways of ending a credential produce every large defect: an allowlist of terminating characters (Gitleaks, and Kingfisher through an imported table), a word-boundary anchor (TruffleHog), and required enclosing quotes (Trivy); in each, the construct predicts rule by rule which rules fail. The scanners' own tests cannot see it: \nm{fx.gl.quoteEnd} of Gitleaks' \nm{fx.gl.examples} test examples put the secret before a quote or a line end, and its test templates leave the failing contexts as TODO; a regular-expression test generator produces none of the failing inputs. Repairs that only widen what a rule accepts recover up to \nm{w.GLcR2.recoveredShare} of the real misses, lose no detection, and change no finding on \nm{rc.linesM} million lines of real code.
 \end{abstract}
 
 \begin{CCSXML}
@@ -43,7 +43,7 @@ Secret scanners find credentials in source code with tables of regular expressio
 \ccsdesc[500]{Software and its engineering~Software testing and debugging}
 \ccsdesc[300]{Security and privacy~Software security engineering}
 
-\keywords{secret detection, metamorphic testing, regular expressions, test oracles, mutation}
+\keywords{secret detection, metamorphic testing, regular expressions, test oracles, test adequacy}
 
 \maketitle
 
@@ -51,35 +51,34 @@ Secret scanners find credentials in source code with tables of regular expressio
 \section{Introduction}
 \label{sec:intro}
 
-Credentials committed to source repositories are a persistent and largely preventable security failure~\cite{meli2019}. The standard control is a \emph{secret scanner}: a table of regular expressions, one or more per credential format, run over commits, diffs or working trees, usually with an entropy filter and allowlists. Gitleaks~\cite{gitleaks}, TruffleHog~\cite{trufflehog}, Nosey Parker~\cite{noseyparker}, Kingfisher~\cite{kingfisher} and detect-secrets~\cite{detectsecrets} all work this way, and their tables run to hundreds of rules.
+Credentials committed to source repositories are a persistent and largely preventable security failure~\cite{meli2019}. The standard control is a \emph{secret scanner}: a table of regular expressions, one or more per credential format, run over commits, diffs or working trees, usually with an entropy filter and allowlists. Gitleaks~\cite{gitleaks}, TruffleHog~\cite{trufflehog}, Trivy~\cite{trivy}, Nosey Parker~\cite{noseyparker}, Kingfisher~\cite{kingfisher}, secretlint~\cite{secretlint} and detect-secrets~\cite{detectsecrets} all work this way.
 
-Every rule in such a table must decide where a credential ends. A rule for Google API keys knows that a key is \texttt{AIza} followed by 35 characters, but an expression matched against a line of code must also say what may stand next to the key, and here tables differ. Some end every rule with an explicit list of characters allowed to follow a credential; some end it with the word-boundary assertion \verb|\b|; some exclude the credential's own alphabet. Each choice is an assumption about context, and nothing in a rule's tests checks it. Rule tables are tested by example: each rule comes with a few example credentials---Nosey Parker and Kingfisher keep them in the rule itself---written where its author thought to write them, and the rule passes if it finds them there. Regular expressions are thinly tested in general~\cite{wang2018tested}, and their bugs are more often patterns that are too strict than too lax~\cite{wang2022demystifying}---the failure an unchecked boundary assumption produces, in the one place a fixture cannot see it.
+Every rule in such a table must decide where a credential ends. A rule for Google API keys knows that a key is \texttt{AIza} followed by 35 characters, but an expression matched against a line of code must also say what may stand next to the key, and tables differ here. Some end each rule with an explicit list of characters allowed to follow a credential; some with the word-boundary assertion \verb|\b|; some require the credential to sit between quotes; some exclude the credential's own alphabet. Each choice is an assumption about context, and the rule's tests do not check it. Rule tables are tested by example, and we measured where the examples put a credential: \nm{fx.gl.quoteEnd} of the \nm{fx.gl.examples} positive examples in Gitleaks' rule tests stand before a quote or a line end, and the template that would place a key in a URL query string, \texttt{?key=\ldots\&fooBar=baz}, is a TODO in Gitleaks' own test generator.
 
-This paper makes context a test input. \emph{Boundary-mutation testing} generates credentials from each rule's own regular expression, so that every value is in scope for the rule by construction; embeds each in a battery of contexts that real code uses; and judges each outcome with a rule-level oracle, which asks whether the rule that declares the credential fired, not whether anything did. The relation between contexts is metamorphic~\cite{chen2018metamorphic,segura2016}: passing a credential as a call argument does not make it less of a credential, so no ground-truth detector is needed.
+That template is the one that matters. A Google Maps key embedded in a web page, \texttt{\ldots/maps/api/js?key=AIza\ldots\&callback=init}, is followed by \chr{\&}, which Gitleaks' rule does not admit, so the rule cannot match. This is not a hypothetical: among \nm{w.occ} real provider-format values we collected from public code, Gitleaks~8.30.1 misses \nm{w.GLc.p.gcp.miss} Google API keys that it reports when the same key is written as \texttt{cfg\_value = "\ldots"}, \nm{w.GLc.p.gcp.fc.amp} of them before \chr{\&} and \nm{w.GLc.p.gcp.nontest} of them outside test and documentation code.
 
-Generated values leave a question a reader should ask: do the defects matter for credentials that people actually write, in the places they write them? We answer it with a second instrument, a \emph{paired metamorphic test on real values}. For each provider-format literal found in public code, a scanner sees the value twice: in the battery's canonical line, and in the line where it was written. A miss in the real line with a detection in the canonical one is caused by the context, on a value someone wrote. Two one-change interventions then locate the cause: the real line with only the character after the value replaced, and with only the text before it replaced. A miss that the first restores was caused by one character.
+This paper makes context a test input, twice. A \emph{paired metamorphic test on real values} scans each value we collected in a canonical line and in the line where it was written; a miss in the real line with a detection in the canonical one is caused by the context, on a value someone wrote, and two one-change interventions---the real line with only the character after the value replaced, and with only the text before it replaced---locate the cause. \emph{Boundary-mutation testing} then explains and generalizes the misses: it generates credentials from each rule's own regular expression, so every value is in scope for the rule by construction, embeds each in a battery of contexts, and judges each outcome with a rule-level oracle, which asks whether the rule that declares the credential fired, not whether anything did. Both rest on a metamorphic relation~\cite{chen2018metamorphic,segura2016}: passing a credential as a call argument does not make it less of a credential, so no ground-truth detector is needed.
 
-We apply both instruments to six scanners and to the current releases of four of them. Every large defect follows from one of two boundary strategies:
+We apply both to eight scanners, in their current releases and the versions a first study measured, and find:
 \begin{itemize}
-\item An \textbf{explicit terminator allowlist}, in Gitleaks, misses a credential followed by \chr{)} for \nm{prev.GL.in_parens} of its \nm{lm.GL} label-matched types, and Kingfisher, a separate implementation in another language, inherits the defect through an imported rule table (\nm{prev.KF.in_parens} of \nm{lm.KF}).
-\item An \textbf{implicit word-boundary anchor}, in TruffleHog, misses a credential that ends in a hyphen for \nm{prev.TH.trailing_hyphen} of the \nm{prev.TH.trailing_hyphen.of} types whose format allows one.
+\item \textbf{Real credentials are missed because of one character.} Gitleaks~8.30.1 misses \nm{w.GLc.miss} of the \nm{w.GLc.cov} real values it reports canonically, and replacing only the character after the value restores every one; Betterleaks and Kingfisher behave the same way (\S\ref{sec:rq1}).
+\item \textbf{Three boundary strategies produce every large defect.} An explicit terminator allowlist (Gitleaks; Kingfisher, which inherits it through an imported rule table) fails on the character after a credential; an implicit word boundary (TruffleHog) fails on a credential's final hyphen; required quotes (Trivy) fail on any unquoted credential. In each, the construct predicts the outcome rule by rule (\S\ref{sec:rq2}).
+\item \textbf{The scanners' tests cannot see it, and neither can a regex test generator.} Gitleaks' examples avoid the failing contexts in \nm{fx.gl.rulesWithout} of \nm{fx.gl.rules} rules, and EGRET~\cite{larson2016egret} generates \nm{eg.strings} strings for Gitleaks' rules without one that exposes the defect (\S\ref{sec:rq3}).
+\item \textbf{Repairs that only widen recover the real values.} Ending a credential where its alphabet ends recovers \nm{w.GLcR2.recoveredShare} of Gitleaks' real misses, loses none, and changes no finding on \nm{rc.linesM} million lines of real code (\S\ref{sec:rq4}).
 \end{itemize}
-On \nm{w.occ} real values in \nm{w.files} public files, the terminator defect is not a property of generated strings: \nm{w.GLc.rate} of the values Gitleaks~8.30.1 reports in a canonical line are missed where they were written, and replacing only the following character restores every one of them. Both defects persist in the current release of every affected tool, and each has a repair that only widens what a rule accepts.
 
 \smallskip\noindent\textbf{Contributions.}
 \begin{enumerate}
-\item \textbf{Boundary-mutation testing}, a metamorphic testing method for rule tables of pattern-based detectors, with a rule-level oracle that separates a credential reported by its own rule from one rescued by a fallback or reported by nothing (\S\ref{sec:method}).
 \item \textbf{A paired metamorphic test on real values} whose one-change interventions attribute each miss to the character after a value or the text before it, turning a correlation between misses and contexts into a causal statement about values someone wrote (\S\ref{sec:method-real}).
-\item \textbf{An empirical study} of six scanners over \nm{types} generated credential types and \nm{w.occ} real values: two defect classes, their inheritance through a reused rule table, their effect on real credentials, and their persistence in current releases (\S\S\ref{sec:rq1}--\ref{sec:rq3}).
-\item \textbf{Repairs} for both defect classes that only widen what a rule accepts, validated on the battery, on the real values, and on \nm{rc.linesM} million lines of real code for findings added and removed (\S\ref{sec:rq4}).
+\item \textbf{Boundary-mutation testing}, a metamorphic testing method for the rule tables of pattern-based detectors, with a rule-level oracle (\S\ref{sec:method}).
+\item \textbf{An empirical study} of eight scanners on \nm{w.occ} real values and \nm{types} generated types: three defect classes, their inheritance through a reused rule table, their persistence in current releases, and why the scanners' own tests and a regex test generator miss them (\S\S\ref{sec:rq1}--\ref{sec:rq3}).
+\item \textbf{Repairs} that only widen what a rule accepts, validated on the battery, on the real values and on real code for findings added and removed (\S\ref{sec:rq4}).
 \end{enumerate}
-All harnesses, seeded corpora, raw results and a script that regenerates every number in this paper are available (see Data Availability).
+All harnesses, seeded corpora, raw results, the published per-occurrence records and a script that regenerates every number in this paper are available (see Data Availability).
 
 % ════════════════════════════════════════════════════════════════════════
 \section{How a Rule Ends a Credential}
 \label{sec:background}
-
-Figure~\ref{fig:endings} shows three ways rule tables end a credential, with a line of real-world shape that separates them.
 
 \begin{figure}[t]
 \small
@@ -87,29 +86,35 @@ Figure~\ref{fig:endings} shows three ways rule tables end a credential, with a l
 \toprule
 Gitleaks 8.30.1 & \verb!\b(AIza[\w-]{35})(?:[\x60'"\s;]|\\[nr]|$)! \\
 TruffleHog 3.100.1 & \verb!\b(r8_[0-9A-Za-z-_]{37})\b! \\
+Trivy 0.77.0 & \verb!['\"](npm_(?i)[a-z0-9]{36})['\"]! \\
 Nosey Parker 0.24.0 & \verb!\b(p8e-[a-z0-9-]{32})(?:[^a-z0-9-]|$)! \\
 \bottomrule
 \end{tabular}
 \begin{lstlisting}
 <script src="https://maps.googleapis.com/maps/api/js?key=AIza...&callback=init">
 REPLICATE_API_TOKEN = "r8_...-"
+//registry.npmjs.org/:_authToken=npm_...
 \end{lstlisting}
-\caption{Three ways to end a credential. Gitleaks lists the characters that may follow it; the \texttt{\&} after the key in the first line is not among them, so the rule cannot match. TruffleHog asserts a word boundary; a token whose last character is the hyphen its own class allows has none before the closing quote. Nosey Parker excludes the credential's own alphabet, which no following character and no final character can defeat.}
+\caption{Four ways to end a credential, and a line of real-world shape that defeats each of the first three. Gitleaks lists the characters that may follow a credential; \texttt{\&} is not among them. TruffleHog asserts a word boundary; a token whose last character is the hyphen its own class allows has none before the closing quote. Trivy requires the credential between quotes; an \texttt{.npmrc} line has none. Nosey Parker excludes the credential's own alphabet, which no following and no final character can defeat.}
 \label{fig:endings}
 \end{figure}
 
+Figure~\ref{fig:endings} shows the four strategies the scanners in this study use.
+
 \textbf{An explicit terminator allowlist.} Most Gitleaks rules end with a group that admits a quote, a backtick, whitespace, a semicolon, an escaped line break or the end of input, and nothing else. Version 8.21.2 wrote it as a character class that reads like an alternation,
 \begin{center}\verb!(?:['|\"|\n|\r|\s|\x60|;]|$)!\end{center}
-and 8.30.1 rewrote it correctly and added escaped line breaks. Neither admits \chr{)}, \chr{,}, \chr{\&}, \chr{]}, \chr{\}} or \chr{\%}: a key passed as an argument, listed in an array or followed by another parameter in a query string cannot be matched. Betterleaks~\cite{betterleaks}, maintained by Gitleaks' original author, keeps Gitleaks' rule identifiers and expressions with a group that also admits an escaped quote.
+and 8.30.1 rewrote it correctly and added escaped line breaks. Neither admits \chr{)}, \chr{,}, \chr{\&}, \chr{]}, \chr{\}} or \chr{\%}. Betterleaks~\cite{betterleaks}, maintained by Gitleaks' original author, keeps Gitleaks' rule identifiers and expressions with a group that also admits an escaped quote, and Kingfisher generates its built-in table from Betterleaks'.
 
-\textbf{An implicit word-boundary anchor.} TruffleHog's detectors and AP end many patterns with \verb|\b|; in TruffleHog~3.100.1, \nm{rep.th3100.patterns} do so after a class that admits a non-word character. A word boundary needs a word character on one side, so a pattern whose final class admits a non-word character---a hyphen, a dot---cannot match a credential that ends in one when a quote, a space or the end of the line follows. The rule's own character class declares such credentials valid.
+\textbf{An implicit word-boundary anchor.} TruffleHog's detectors and AP end many patterns with \verb|\b|; in TruffleHog~3.100.1, \nm{rep.th3100.patterns} do so after a class that admits a non-word character. A word boundary needs a word character on one side, so such a pattern cannot match a credential that ends in a hyphen or a dot when a quote, a space or the end of the line follows---although its own class declares such credentials valid.
+
+\textbf{Required enclosing quotes.} Trivy's keyword rules, and two of AP's, require a quote on each side of the credential. Any credential written without them---a YAML value, an \texttt{.env} line, a command-line flag---cannot be matched.
 
 \textbf{An alphabet complement.} Some Nosey Parker rules end with a negated class over the credential's own alphabet. It accepts every character that cannot continue the credential, so neither the next character nor the last one can defeat it.
 
-None of the three is wrong in isolation, and a test that writes each credential once, in quotes, ending in a letter, passes all three. The defects of this paper live in the difference.
+None of the four is wrong in isolation, and a test that writes each credential once, in quotes, ending in a letter, passes all four. The defects of this paper live in the difference.
 
 % ════════════════════════════════════════════════════════════════════════
-\section{Boundary-Mutation Testing}
+\section{Method}
 \label{sec:method}
 
 \begin{figure}[t]
@@ -119,59 +124,46 @@ None of the three is wrong in isolation, and a test that writes each credential 
 \label{fig:overview}
 \end{figure}
 
-\subsection{Rules, Credentials and Contexts}
-
-Let $\rho$ be a detection rule with expression $r(\rho)$, and $\mathcal{G}(\rho)$ a generator of strings in the language $\mathcal{L}(r(\rho))$ of its \emph{secret group}, the part of the expression that captures the credential. An \emph{embedding} $b$ maps a credential $c$ to a line of source $b(c)$ in which $c$ appears as a credential, and $T(b(c))$ is the set of rules scanner $T$ fires on it. An embedding is \emph{applicable} to $\rho$ when it keeps the credential in $\mathcal{L}(r(\rho))$: an embedding that forces a final hyphen is applicable only to rules whose final class admits one, since otherwise a miss would be correct.
-
-\textbf{Syntactic validity.} Generated credentials are strings the rule declares, not strings a provider would issue. A miss is therefore an inconsistency inside the rule table: by writing $r(\rho)$ its author declared that such strings are to be reported, and in some context they are not. Whether real credentials ever take that shape and stand in that context is a separate question, which \S\ref{sec:method-real} answers with real values.
-
-\subsection{The Metamorphic Relation and the Oracle}
-
-For a credential $c$ and embeddings $b_i, b_j$ both applicable to $\rho$,
-\[
-\mathit{MR}(c, b_i, b_j):\quad \rho \in T(b_i(c)) \iff \rho \in T(b_j(c)).
-\]
-Moving a credential into a call or a query string is semantics-preserving for the question ``is this a credential?'', so the relation needs no ground truth. Each outcome is classified at the rule level as \textsc{rule\_ok} ($\rho$ fired), \textsc{other} (another named rule fired), \textsc{fallback} (only an unanchored fallback such as an entropy detector fired) or \textsc{missed}. A tool-level oracle would score the middle two as detections; they are a mislabelled finding and a severity downgrade.
-
-\textbf{Metrics.} With $\hat p_{\textsc{x}}(\rho,b)$ the rate of outcome \textsc{x} for rule $\rho$ in embedding $b$, and $B_\rho$ the applicable embeddings, \emph{boundary robustness} is the worst case over contexts, $BR(\rho)=\min_{b\in B_\rho}\hat p_{\textsc{rule\_ok}}(\rho,b)$, and \emph{rule-label preservation} is the share of detected credentials reported under their own rule, $RLP(\rho)=\sum_b \hat p_{\textsc{rule\_ok}}(\rho,b) / \sum_b (1-\hat p_{\textsc{missed}}(\rho,b))$. Across a whole table we report the number of credential types that a context defeats \emph{entirely}---no sample detected by the expected rule---which separates a boundary defect from sampling noise.
-
-\subsection{The Battery}
-\label{sec:battery}
-
-Each embedding in the battery is a distinct mechanism by which a character comes to stand next to a credential, which is all an anchoring construct can observe:
-the canonical quoted assignment, single-quoted and unquoted assignments; a YAML value, a JSON value and a \texttt{.env} line; a call argument \texttt{f(}$c$\texttt{)}; a keyword argument followed by \chr{,}; a URL query parameter at the end of a URL and followed by \chr{\&}; extra whitespace; and credentials whose final character is forced to \chr{\_} or \chr{-} where the rule's class admits it. Identifiers are neutral (\texttt{cfg\_value}): an early harness that named the variable \texttt{SECRET} measured perfect detection everywhere, because the name triggered a keyword rule that masked the failure of the rule under test, a failure a tool-level oracle could not have seen.
-
 \subsection{A Paired Metamorphic Test on Real Values}
 \label{sec:method-real}
 
 For each occurrence of a provider-format literal $v$ on a line $\ell$ of a public file, at offset $s$, the scanner sees five one-line files:
 \begin{description}
-\item[\ctx{control}] the canonical line \verb|cfg_value = "|$v$\verb|"|;
+\item[\ctx{control}] the canonical line \verb|cfg_value = "|$v$\verb|"| (for a format recognised by a keyword, the keyword stays: \verb|heroku_value = "|$v$\verb|"|);
 \item[\ctx{line}] $\ell$, byte for byte;
 \item[\ctx{follow}] $\ell$ with the one character after $v$ replaced by a space, which every terminator in the study accepts (no file when $v$ ends the line);
-\item[\ctx{lead}] $\ell$ with everything before $v$ replaced by \verb|cfg_value = "|, the rest kept byte for byte;
+\item[\ctx{lead}] $\ell$ with everything before $v$ replaced by the control line's text before $v$, the rest kept byte for byte;
 \item[\ctx{file}] $\ell$ under the file's real name, to separate path-based handling from boundary effects.
 \end{description}
-The detection oracle is the battery's: a finding counts only if its rule names the value's provider. A value the scanner does not report in \ctx{control}---a placeholder its entropy filter rejects, a format it lacks---is outside the scanner's claim and is excluded for that scanner. For a covered value, a miss in \ctx{line} is a \emph{context miss}: the value, the file name and the scanner are fixed, so the text around the value caused it. The interventions locate the cause. A context miss that \ctx{follow} restores was caused by the single character after the value; one that only \ctx{lead} restores, by the text before it. Because every condition is judged by the same oracle, an error in the oracle---a mislabelled rule, a wrong provider name---affects both sides of each comparison and cannot create a context effect.
+A finding counts only if its rule names the value's provider (the oracle of \S\ref{sec:oracle}). A value the scanner does not report in \ctx{control}---a placeholder its entropy filter rejects, a format it lacks---is outside the scanner's claim and is excluded for that scanner. For a covered value, a miss in \ctx{line} is a \emph{context miss}: the value, the file name and the scanner are fixed, so the text around the value caused it. A context miss that \ctx{follow} restores was caused by the single character after the value; one that only \ctx{lead} restores, by the text before it. Because every condition is judged by the same oracle, an error in the oracle---a mislabelled rule, a wrong provider name---affects both sides of each comparison and cannot create a context effect.
+
+\subsection{Boundary-Mutation Testing}
+\label{sec:bmt}
+
+Let $\rho$ be a detection rule with expression $r(\rho)$, and $\mathcal{G}(\rho)$ a generator of strings in the language $\mathcal{L}(r(\rho))$ of its \emph{secret group}, the part of the expression that captures the credential. An \emph{embedding} $b$ maps a credential $c$ to a line $b(c)$ in which $c$ appears as a credential, and $T(b(c))$ is the set of rules scanner $T$ fires on it. An embedding is \emph{applicable} to $\rho$ when it keeps the credential in $\mathcal{L}(r(\rho))$: one that forces a final hyphen applies only to rules whose final class admits one. For a credential $c$ and applicable embeddings $b_i, b_j$,
+\[
+\mathit{MR}(c, b_i, b_j):\quad \rho \in T(b_i(c)) \iff \rho \in T(b_j(c)).
+\]
+Each outcome is classified at the rule level as \textsc{rule\_ok} ($\rho$ fired), \textsc{other} (another named rule fired), \textsc{fallback} (only an unanchored fallback such as an entropy detector fired) or \textsc{missed}; a tool-level oracle would score the middle two as detections. Across a table we count the credential types a context defeats \emph{entirely}---no sample detected by the expected rule---which separates a defect from sampling noise. Generated credentials are strings the rule declares, not strings a provider issued: a miss is an inconsistency inside the rule table, and whether real credentials take that shape is the question \S\ref{sec:method-real} answers.
+
+The battery's embeddings are distinct mechanisms by which a character comes to stand next to a credential: the canonical quoted assignment, single-quoted and unquoted assignments; a YAML value, a JSON value and a \texttt{.env} line; a call argument \texttt{f(}$c$\texttt{)}; a keyword argument followed by \chr{,}; a URL query parameter at the end of a URL and followed by \chr{\&}; extra whitespace; and credentials whose final character is forced to \chr{\_} or \chr{-} where the rule's class admits it. Identifiers are neutral (\texttt{cfg\_value}): a first harness that named the variable \texttt{SECRET} measured perfect detection everywhere, because the name triggered a keyword rule that masked the rule under test.
 
 % ════════════════════════════════════════════════════════════════════════
 \section{Study Design}
 \label{sec:design}
 
-We ask four research questions.
+\noindent\RQ{1} \emph{Do scanners miss real credentials because of the text around them, and what in that text causes each miss?}
 
-\noindent\RQ{1} \emph{Which boundary defects does boundary-mutation testing find across six scanners and their rule tables, and do they travel with reused rules?}
+\noindent\RQ{2} \emph{Which boundary strategies produce the misses, across eight scanners and their whole rule tables, and do they travel with reused tables and persist in current releases?}
 
-\noindent\RQ{2} \emph{Do the defects cause scanners to miss credential values that people wrote, in the places they wrote them?}
-
-\noindent\RQ{3} \emph{Do the defects persist in the current releases?}
+\noindent\RQ{3} \emph{Why do the scanners' own tests, and a regular-expression test generator, not reveal them?}
 
 \noindent\RQ{4} \emph{Can they be repaired without losing a detection or adding a false positive?}
 
 \subsection{Scanners}
 
 \begin{table}[t]
-\caption{Scanners, the versions studied, and the releases current on 2 December 2026. ``Types'': credential types generated from the scanner's rule table.}
+\caption{Scanners: the versions a first study measured and the releases current on 2 December 2026. ``Types'': credential types generated from the scanner's rule table for the battery.}
 \label{tab:tools}
 \small
 \begin{tabular}{@{}llllr@{}}
@@ -181,8 +173,10 @@ Scanner & Studied & Current & Rule table & Types \\
 Gitleaks (GL) & 8.21.2 & 8.30.1 & own (TOML) & \nm{gen.GL} \\
 TruffleHog (TH) & 3.82.13 & 3.100.1 & own (Go detectors) & \nm{gen.TH} \\
 Nosey Parker (NP) & 0.24.0 & 0.24.0 & own (YAML) & \nm{gen.NP} \\
-Kingfisher (KF) & 2.11.1 & 2.20.0 & 461 of 488 rules from Betterleaks & \nm{gen.KF} \\
+Kingfisher (KF) & 2.11.1 & 2.20.0 & mostly from Betterleaks & \nm{gen.KF} \\
 detect-secrets (DS) & 1.5.0 & 1.5.0 & plugins, no table & --- \\
+Trivy & --- & 0.77.0 & own (Go) & --- \\
+secretlint & --- & 14.1.0 & own (recommended preset) & --- \\
 AP & frozen commit & --- & own (Python) & \nm{gen.AP} \\
 \midrule
 Betterleaks (BL) & --- & 1.10.1 & Gitleaks lineage & --- \\
@@ -190,186 +184,144 @@ Betterleaks (BL) & --- & 1.10.1 & Gitleaks lineage & --- \\
 \end{tabular}
 \end{table}
 
-Table~\ref{tab:tools} lists the scanners. Five are widely used open-source tools in official releases, pinned by version and SHA-256. Kingfisher's built-in table is generated from Betterleaks' (461 rules) and Google's Veles detectors~\cite{osvscalibr} (26), with one rule of its own; it is a separate implementation in Rust, on a different regular-expression engine. AP is the scanner of an open-source GitHub code-review application, developed by one of the authors; it shares TruffleHog's anchoring strategy and is analysed as one subject among six, frozen at a commit before any measurement. Betterleaks, which Kingfisher's table comes from, is measured in its current release.
+Table~\ref{tab:tools} lists the scanners. Seven are widely used open-source tools in official releases, pinned by version and SHA-256. Kingfisher~2.11.1's table is generated from Betterleaks' (461 rules) and Google's Veles detectors~\cite{osvscalibr} (26), with one rule of its own; Kingfisher is a separate implementation in Rust, on a different regular-expression engine. AP is the scanner of an open-source GitHub code-review application, developed by one of the authors, analysed as one subject among eight and frozen at a commit before any measurement. A ninth tool, ripsecrets, reports findings without naming a rule, so a rule-level oracle cannot judge it, and it is left out for that reason.
 
-\subsection{Five Generators}
-
-A corpus generated from one tool's rules favours that tool, so credential types are drawn from five rule tables. From Gitleaks, each rule's secret group (the catch-all \texttt{generic-api-key} names no provider and is not a generator). From TruffleHog, each detector whose matching uses exactly one expression; \nm{th.multiPattern} detectors need two or more, \nm{th.helperPattern} build their pattern in a helper and \nm{th.noPattern} have none. From Nosey Parker, the rules of its default ruleset. From Kingfisher, every rule that reports on its own and is not restricted to file paths (\nm{kf.dependent} depend on another rule's match, \nm{kf.hidden} are hidden components and \nm{kf.path} path rules). detect-secrets declares its formats in plugin code, so it is a scanner here and not a generator. Go and Rust expression syntax is translated before generation; a sample is kept only if it passes the generating tool's own prefilters, entropy thresholds and allowlists, so a translation error shows up as a tool not covering its own type, which is measured: Kingfisher covers \nm{self.KF} of its \nm{self.KF.of} types and TruffleHog \nm{self.TH} of \nm{self.TH.of}, the others all of theirs. Types with fewer than 20 valid samples in 300 draws are excluded (\nm{excluded}, listed in the package). The battery holds \nm{types} types from \nm{providers} providers, $n=\nm{samplesPerCell}$ samples per type and context: \nm{files} files.
+\textbf{Generators.} A corpus generated from one tool's rules favours that tool, so the battery's credential types come from five rule tables: Gitleaks (each rule's secret group; the catch-all \texttt{generic-api-key} names no provider), TruffleHog (each single-expression detector; \nm{th.multiPattern} need two or more patterns, \nm{th.helperPattern} build theirs in a helper, \nm{th.noPattern} have none), Nosey Parker's default ruleset, Kingfisher (every rule that reports on its own and is not restricted to paths) and AP. Go and Rust syntax is translated before generation, and a sample is kept only if it passes the generating tool's own prefilters, entropy thresholds and allowlists, so a translation error shows up as a tool not covering its own type, which is measured: Kingfisher covers \nm{self.KF} of its \nm{self.KF.of} types and TruffleHog \nm{self.TH} of \nm{self.TH.of}, the others all of theirs. The battery holds \nm{types} types from \nm{providers} providers, $n=\nm{samplesPerCell}$ samples per type and context: \nm{files} files. Trivy, secretlint and detect-secrets are scanners only.
 
 \subsection{Oracle}
+\label{sec:oracle}
 
-For each scanner and type, the \emph{expected rule} is the rule the scanner fires most often in the canonical context; the type is \emph{covered} when that rule fires on at least half of the canonical samples, and the rule is then frozen for every other context. Ties go to a rule naming the type's provider, then to the name, so the choice is independent of iteration order. A covered type is \emph{label-matched} when its frozen rule names the type's own provider (equal names, one a prefix of the other, or a shared five-character prefix). Boundary results use label-matched types only; detections under another provider's label are mislabelling and reported as such.
+For each scanner and type, the \emph{expected rule} is the rule the scanner fires most often in the canonical context; the type is \emph{covered} when that rule fires on at least half of the canonical samples, and the rule is then frozen for every other context. A covered type is \emph{label-matched} when its frozen rule names the type's own provider (equal names, one a prefix of the other, or a shared five-character prefix). Boundary results use label-matched types only.
 
 \subsection{Real Values}
 \label{sec:design-real}
 
-\textbf{Corpus.} On 2 December 2026 we searched GitHub code for the \nm{w.prefixes} distinctive literal prefixes of the battery's self-identifying types (\nm{w.requests} requests of up to 100 results; prefixes too common to search, such as \texttt{sk-}, are left out and listed in the package). The search returned \nm{w.manifest} files in \nm{w.manifestRepos} repositories, of which \nm{w.filesWithLiteral} hold at least one literal of a complete provider format: code search matches a bare prefix in prose and in code that checks for one. Every hit is pinned by the commit in its URL, downloaded from that commit and checked against its git blob hash (\nm{w.verified} verified; \nm{w.gone} no longer served). Files are selected because they hold such a literal: the corpus measures how scanners treat literals that occur, not how often code holds one. Excluded, and counted: private-key formats (we do not collect private keys for a boundary study), lines over 2{,}000 characters, files over 1~MiB or not UTF-8, matches that continue into a longer alphanumeric token, lines holding two literals of one provider (a per-file oracle cannot tell which was found), and lines carrying a scanner's inline suppression directive (\nm{w.directive}), which no scanner should report. Identical value--line pairs are counted once. The result is \nm{w.occ} occurrences in \nm{w.files} files of \nm{w.repos} repositories, from \nm{w.providers} providers; \nm{w.testShare} lie in test, documentation or example paths, and we report them apart where it matters.
+\textbf{Corpus.} On 2 and 3 December 2026 we searched GitHub code for the \nm{w.prefixes} distinctive literal prefixes of the battery's self-identifying types, up to the ten pages of 100 results the search interface serves per query (\nm{w.requests} requests; prefixes too common to search, such as \texttt{sk-}, are left out and listed in the package). The search returned \nm{w.manifest} files in \nm{w.manifestRepos} repositories. Every file is pinned by the commit in its URL, downloaded from that commit and checked against its git blob hash (\nm{w.verified} verified, \nm{w.gone} no longer served). In these files we take two kinds of value: a literal of a self-identifying format (\nm{w.occ.prefix} occurrences), and a value of a keyword-recognised format that directly follows its provider's keyword and an assignment, as in \verb|HEROKU_API_KEY = "<uuid>"| (\nm{w.occ.keyword}). Excluded, and counted: private-key formats, lines over 2{,}000 characters, files over 1~MiB or not UTF-8, matches that continue into a longer alphanumeric token, lines with two values of one provider, and lines carrying a scanner's inline suppression directive (\nm{w.directive}). Identical value--line pairs count once. The result is \nm{w.occ} occurrences of \nm{w.distinctValues} distinct values in \nm{w.files} files of \nm{w.repos} repositories, from \nm{w.providers} providers; \nm{w.testShare} lie in test, documentation or example paths. Files are selected because they hold such a literal: the corpus measures how scanners treat literals that occur, not how often code holds one.
 
-\textbf{Ethics.} No value is ever written to a result, logged, used, or checked against a provider. The published records hold, per occurrence, the provider, the type identifiers, the context class, whether it lies in a test path, an arbitrary number shared by occurrences of one value, and every scanner's outcome in every condition---no value, no hash of one, and no repository, path or line. Downloaded files and the trees built from them live outside the repository and are deleted after the scans. The list of files (repository, commit, path) is available to researchers on request rather than published, so that the study does not become an index of credentials.
+\textbf{Ethics.} No value is ever written to a result, logged, used, or checked against a provider. The published records hold, per occurrence, the provider, the type identifiers, the context class, the file's language, whether it lies in a test path, an arbitrary number shared by occurrences of one value, and every scanner's outcome in every condition---no value, no hash of one, and no repository, path or line. Downloaded files are deleted after the scans; the list of files is available to researchers on request rather than published, so that the study does not become an index of credentials.
+
+\textbf{The scanners' own tests.} For RQ3 we read each project's test material. For Gitleaks~8.30.1 a two-function patch to its rule generator records every true-positive example that each rule is validated against (\nm{fx.gl.examples} examples, \nm{fx.gl.rules} rules), and we locate the secret the rule reports and classify the character after it; we also read its test templates. For Nosey Parker the \texttt{examples} of every rule; for Kingfisher~2.20.0 those its rule listing ships; for TruffleHog~3.100.1, the strings in the unit tests of each detector whose final class admits a non-word character. EGRET~\cite{larson2016egret} serves as the baseline regex test generator.
 
 \subsection{Settings and Statistics}
 
-Three defaults would have measured something other than the rules, and are switched off: Nosey Parker prints at most three matches per finding, Kingfisher deduplicates identical secrets across files, and detect-secrets, like TruffleHog, verifies candidates against providers' APIs over the network. TruffleHog is run three times and only detections present in every run are kept. Battery shares carry 95\% intervals from a bootstrap that resamples providers, since one provider's format is declared by up to \nm{typesPerProviderMax} types; real-value rates carry intervals that resample repositories ($10^4$ and $2\times10^3$ seeded replicates). Every harness is seeded; the battery's output is byte-identical, wall times aside, under two hash seeds, and a fresh re-execution of the published battery reproduced every number. A script regenerates every number in this paper from the raw results.
+Three defaults would have measured something other than the rules and are switched off: Nosey Parker's limit of three matches per finding, Kingfisher's deduplication of identical secrets across files, and live verification against providers' APIs (detect-secrets, TruffleHog). Trivy's \texttt{examples} allow rule drops any line containing ``example''; it is disabled for the battery, whose URL contexts use \texttt{example.com}, and left on for real values. TruffleHog is run three times and only detections present in every run are kept. Battery shares carry 95\% intervals from a bootstrap that resamples providers; real-value rates carry intervals that resample repositories, and for robustness also providers. Every harness is seeded; the battery's output is byte-identical across runs, and the regenerated corpus has the same SHA-256 in all three runs on current releases. A script regenerates every number in this paper from the raw results.
 
 % ════════════════════════════════════════════════════════════════════════
-\section{RQ1: Boundary Defects Across Six Scanners}
+\section{RQ1: Real Credentials Missed}
 \label{sec:rq1}
 
-\begin{table}[t]
-\caption{Label-matched types that a context defeats entirely (no sample detected by the expected rule), with the share's 95\% provider-cluster interval for the large counts. The hyphen row counts only types whose format admits a final hyphen.}
-\label{tab:prevalence}
-\small
-\setlength{\tabcolsep}{4pt}
-\begin{tabular}{@{}lrrrrrr@{}}
-\toprule
-Context & GL & TH & NP & KF & DS & AP \\
-\midrule
-label-matched types & \nm{lm.GL} & \nm{lm.TH} & \nm{lm.NP} & \nm{lm.KF} & \nm{lm.DS} & \nm{lm.AP} \\
-\midrule
-unquoted / YAML / \texttt{.env} & \nm{prev.GL.unquoted} / \nm{prev.GL.yaml_value} / \nm{prev.GL.env_file} & \nm{prev.TH.unquoted} / \nm{prev.TH.yaml_value} / \nm{prev.TH.env_file} & \nm{prev.NP.unquoted} / \nm{prev.NP.yaml_value} / \nm{prev.NP.env_file} & \nm{prev.KF.unquoted} / \nm{prev.KF.yaml_value} / \nm{prev.KF.env_file} & \nm{prev.DS.unquoted} / \nm{prev.DS.yaml_value} / \nm{prev.DS.env_file} & \nm{prev.AP.unquoted} / \nm{prev.AP.yaml_value} / \nm{prev.AP.env_file} \\
-call argument, \chr{)} & \textbf{\nm{prev.GL.in_parens}} & \nm{prev.TH.in_parens} & \nm{prev.NP.in_parens} & \textbf{\nm{prev.KF.in_parens}} & \nm{prev.DS.in_parens} & \nm{prev.AP.in_parens} \\
- & \nm{prev.GL.in_parens.ci} & & & \nm{prev.KF.in_parens.ci} & & \\
-query string, \chr{\&} & \textbf{\nm{prev.GL.url_query_amp}} & \nm{prev.TH.url_query_amp} & \nm{prev.NP.url_query_amp} & \textbf{\nm{prev.KF.url_query_amp}} & \nm{prev.DS.url_query_amp} & \nm{prev.AP.url_query_amp} \\
-keyword argument, \chr{,} & \nm{prev.GL.trailing_comma} & \nm{prev.TH.trailing_comma} & \nm{prev.NP.trailing_comma} & \nm{prev.KF.trailing_comma} & \nm{prev.DS.trailing_comma} & \nm{prev.AP.trailing_comma} \\
-\midrule
-trailing hyphen & \nm{prev.GL.trailing_hyphen} / \nm{prev.GL.trailing_hyphen.of} & \textbf{\nm{prev.TH.trailing_hyphen} / \nm{prev.TH.trailing_hyphen.of}} & \nm{prev.NP.trailing_hyphen} / \nm{prev.NP.trailing_hyphen.of} & \nm{prev.KF.trailing_hyphen} / \nm{prev.KF.trailing_hyphen.of} & \nm{prev.DS.trailing_hyphen} / \nm{prev.DS.trailing_hyphen.of} & \nm{prev.AP.trailing_hyphen} / \nm{prev.AP.trailing_hyphen.of} \\
- & & \nm{prev.TH.trailing_hyphen.ci} & & & & \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-Table~\ref{tab:prevalence} counts, for each scanner and context, the label-matched types the context defeats entirely. Two defect classes account for every large count, and each is the failure of one boundary strategy of \S\ref{sec:background}.
-
-\textbf{The terminator allowlist.} A credential passed as a call argument defeats \nm{prev.GL.in_parens} of Gitleaks' \nm{lm.GL} label-matched types, one followed by \chr{\&} in a query string \nm{prev.GL.url_query_amp}, and one followed by a comma \nm{prev.GL.trailing_comma}. A full-table harness that generates from every Gitleaks rule's own secret group, so that the expected rule is the generating one ($n=\nm{ft.samples}$), locates the defect: of \nm{ft.rules} rules, \nm{ft.analysed} are analysed and \nm{ft.fragile} lose more than half their values in some context, \nm{ft.paren} of them in the call-argument context and \nm{ft.parenComma} of those also after a comma. The terminator group predicts the outcome rule by rule: every one of the \nm{ft.withGroup} analysed rules that end in it is fragile, and \nm{ft.noGroupPass} of the \nm{ft.noGroup} that do not are robust. The two exceptions are Hugging Face rules with defects of their own, a leading class without \chr{(} and a \verb|$| without multi-line mode.
-
-\textbf{Inheritance.} Kingfisher is not built on Gitleaks' code: its engine derives from Nosey Parker's, it is written in Rust, it matches on a different regular-expression engine, and it filters with its own logic. Its table, however, is generated from Betterleaks', which keeps Gitleaks' expressions, terminator group included. A trailing \chr{)} defeats \nm{prev.KF.in_parens} of Kingfisher's \nm{lm.KF} label-matched types, against \nm{prev.GL.in_parens} of \nm{lm.GL} for Gitleaks, with overlapping intervals; the shared lineage also shows in coverage, where Kingfisher covers \nm{kfCoversGL} of the \nm{gen.GL} types generated from Gitleaks' table and Gitleaks \nm{glCoversKF} of Kingfisher's \nm{gen.KF}, against at most \nm{lineageOtherMax} of any other table's. A boundary assumption written into a rule table is data, and it travels wherever the table is reused.
-
-\textbf{The word-boundary anchor.} TruffleHog fails at most \nm{th.maxTerminatorFail} of its \nm{lm.TH} types in any terminator context, but a final hyphen defeats \nm{prev.TH.trailing_hyphen} of the \nm{prev.TH.trailing_hyphen.of} types whose own class admits one. Many of its detectors end in \verb|\b| after a class with a non-word character; Figure~\ref{fig:endings}'s Replicate pattern is one of \nm{rep.th382.patterns} such patterns in 3.82.13. With fixed-length quantifiers the match has no room to backtrack and fails; with variable ones it backtracks and reports the credential one character short. The marginal risk depends on the format: estimated from each type's own generator, \nm{th.hyphenMarginal100} of the \nm{prev.TH.trailing_hyphen.of} types end in a hyphen at least once in a hundred draws (at most \nm{th.hyphenMarginalMax}). AP shares the strategy and the defect (\nm{prev.AP.trailing_hyphen} of \nm{prev.AP.trailing_hyphen.of} applicable types); its eight failures in every unquoted context are the types its Cloudflare and Heroku rules cover, which require a quoted value.
-
-\textbf{Neither strategy.} Nosey Parker fails at most \nm{np.maxTerminatorFail} of \nm{lm.NP} types in any terminator context, and detect-secrets none of its \nm{lm.DS}. Neither defect is a cost of pattern-based detection.
-
-\textbf{Mislabelling.} The rule-level oracle also exposes findings under the wrong name. Without label matching, AP would be credited with \nm{mislabel.AP} types it reports under another provider's rule, \nm{mislabel.AP.pagerduty} of them under a PagerDuty rule that matched any 32-character lowercase word; the other scanners mislabel \nm{mislabel.others.min} to \nm{mislabel.others.max} types each. A tool-level oracle counts every one as a detection.
-
-\begin{quote}
-\textbf{Answer to RQ1.} Two boundary strategies produce two defect classes: an explicit terminator allowlist fails on the character after a credential (Gitleaks, and Kingfisher through an inherited table), and an implicit word boundary fails on a credential's own final hyphen (TruffleHog, AP). Nosey Parker and detect-secrets show neither.
-\end{quote}
-
-% ════════════════════════════════════════════════════════════════════════
-\section{RQ2: Real Credential Values}
-\label{sec:rq2}
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{realrates.pdf}
+\caption{Context misses on real values: the share of the values each scanner reports in the canonical line that it misses in the line where they were written, with 95\% intervals resampling repositories, and the share outside test and documentation paths.}
+\label{fig:realrates}
+\end{figure}
 
 \begin{table}[t]
-\caption{Real values. \emph{Covered}: values the scanner reports in the canonical line. \emph{Context misses}: covered values it misses in the line where they were written, with the rate's 95\% repository-cluster interval. \emph{Restored}: misses that replacing only the character after the value undoes, of the misses with a character after the value.}
+\caption{Real values. \emph{Covered}: values the scanner reports in the canonical line. \emph{Context misses}: covered values it misses in their real line. \emph{Restored}: misses that replacing only the character after the value undoes, of the misses with a character after the value.}
 \label{tab:real}
 \small
 \setlength{\tabcolsep}{3.5pt}
-\begin{tabular}{@{}lrrlrrr@{}}
+\begin{tabular}{@{}lrrrrr@{}}
 \toprule
-Scanner & Covered & \multicolumn{2}{c}{Context misses} & Outside test & Distinct values & Restored \\
- & & & rate [95\% CI] & paths & missed / covered & by the edit \\
+Scanner & Covered & Context misses & Outside test paths & Distinct values & Restored \\
+ & & & missed / covered & missed / covered & by the edit \\
 \midrule
-Gitleaks 8.21.2 & \nm{w.GL.cov} & \nm{w.GL.miss} & \nm{w.GL.rate} \nm{w.GL.rate.ci} & \nm{w.GL.nontest.miss} / \nm{w.GL.nontest.cov} & \nm{w.GL.dv.miss} / \nm{w.GL.dv.cov} & \nm{w.GL.restored.k} / \nm{w.GL.restored.n} \\
-Gitleaks 8.30.1 & \nm{w.GLc.cov} & \nm{w.GLc.miss} & \nm{w.GLc.rate} \nm{w.GLc.rate.ci} & \nm{w.GLc.nontest.miss} / \nm{w.GLc.nontest.cov} & \nm{w.GLc.dv.miss} / \nm{w.GLc.dv.cov} & \nm{w.GLc.restored.k} / \nm{w.GLc.restored.n} \\
-Betterleaks 1.10.1 & \nm{w.BLc.cov} & \nm{w.BLc.miss} & \nm{w.BLc.rate} \nm{w.BLc.rate.ci} & \nm{w.BLc.nontest.miss} / \nm{w.BLc.nontest.cov} & \nm{w.BLc.dv.miss} / \nm{w.BLc.dv.cov} & \nm{w.BLc.restored.k} / \nm{w.BLc.restored.n} \\
-Kingfisher 2.11.1 & \nm{w.KF.cov} & \nm{w.KF.miss} & \nm{w.KF.rate} \nm{w.KF.rate.ci} & \nm{w.KF.nontest.miss} / \nm{w.KF.nontest.cov} & \nm{w.KF.dv.miss} / \nm{w.KF.dv.cov} & \nm{w.KF.restored.k} / \nm{w.KF.restored.n} \\
-Kingfisher 2.20.0 & \nm{w.KFc.cov} & \nm{w.KFc.miss} & \nm{w.KFc.rate} \nm{w.KFc.rate.ci} & \nm{w.KFc.nontest.miss} / \nm{w.KFc.nontest.cov} & \nm{w.KFc.dv.miss} / \nm{w.KFc.dv.cov} & \nm{w.KFc.restored.k} / \nm{w.KFc.restored.n} \\
-\midrule
-TruffleHog 3.82.13 & \nm{w.TH.cov} & \nm{w.TH.miss} & \nm{w.TH.rate} \nm{w.TH.rate.ci} & \nm{w.TH.nontest.miss} / \nm{w.TH.nontest.cov} & \nm{w.TH.dv.miss} / \nm{w.TH.dv.cov} & \nm{w.TH.restored.k} / \nm{w.TH.restored.n} \\
-TruffleHog 3.100.1 & \nm{w.THc.cov} & \nm{w.THc.miss} & \nm{w.THc.rate} \nm{w.THc.rate.ci} & \nm{w.THc.nontest.miss} / \nm{w.THc.nontest.cov} & \nm{w.THc.dv.miss} / \nm{w.THc.dv.cov} & \nm{w.THc.restored.k} / \nm{w.THc.restored.n} \\
-AP & \nm{w.AP.cov} & \nm{w.AP.miss} & \nm{w.AP.rate} \nm{w.AP.rate.ci} & \nm{w.AP.nontest.miss} / \nm{w.AP.nontest.cov} & \nm{w.AP.dv.miss} / \nm{w.AP.dv.cov} & \nm{w.AP.restored.k} / \nm{w.AP.restored.n} \\
-\midrule
-Nosey Parker 0.24.0 & \nm{w.NP.cov} & \nm{w.NP.miss} & \nm{w.NP.rate} \nm{w.NP.rate.ci} & \nm{w.NP.nontest.miss} / \nm{w.NP.nontest.cov} & \nm{w.NP.dv.miss} / \nm{w.NP.dv.cov} & \nm{w.NP.restored.k} / \nm{w.NP.restored.n} \\
-detect-secrets 1.5.0 & \nm{w.DS.cov} & \nm{w.DS.miss} & \nm{w.DS.rate} \nm{w.DS.rate.ci} & \nm{w.DS.nontest.miss} / \nm{w.DS.nontest.cov} & \nm{w.DS.dv.miss} / \nm{w.DS.dv.cov} & \nm{w.DS.restored.k} / \nm{w.DS.restored.n} \\
+Gitleaks 8.21.2 & \nm{w.GL.cov} & \nm{w.GL.miss} & \nm{w.GL.nontest.miss} / \nm{w.GL.nontest.cov} & \nm{w.GL.dv.miss} / \nm{w.GL.dv.cov} & \nm{w.GL.restored.k} / \nm{w.GL.restored.n} \\
+Gitleaks 8.30.1 & \nm{w.GLc.cov} & \nm{w.GLc.miss} & \nm{w.GLc.nontest.miss} / \nm{w.GLc.nontest.cov} & \nm{w.GLc.dv.miss} / \nm{w.GLc.dv.cov} & \nm{w.GLc.restored.k} / \nm{w.GLc.restored.n} \\
+Betterleaks 1.10.1 & \nm{w.BLc.cov} & \nm{w.BLc.miss} & \nm{w.BLc.nontest.miss} / \nm{w.BLc.nontest.cov} & \nm{w.BLc.dv.miss} / \nm{w.BLc.dv.cov} & \nm{w.BLc.restored.k} / \nm{w.BLc.restored.n} \\
+Kingfisher 2.20.0 & \nm{w.KFc.cov} & \nm{w.KFc.miss} & \nm{w.KFc.nontest.miss} / \nm{w.KFc.nontest.cov} & \nm{w.KFc.dv.miss} / \nm{w.KFc.dv.cov} & \nm{w.KFc.restored.k} / \nm{w.KFc.restored.n} \\
+Trivy 0.77.0 & \nm{w.TVc.cov} & \nm{w.TVc.miss} & \nm{w.TVc.nontest.miss} / \nm{w.TVc.nontest.cov} & \nm{w.TVc.dv.miss} / \nm{w.TVc.dv.cov} & \nm{w.TVc.restored.k} / \nm{w.TVc.restored.n} \\
+TruffleHog 3.100.1 & \nm{w.THc.cov} & \nm{w.THc.miss} & \nm{w.THc.nontest.miss} / \nm{w.THc.nontest.cov} & \nm{w.THc.dv.miss} / \nm{w.THc.dv.cov} & \nm{w.THc.restored.k} / \nm{w.THc.restored.n} \\
+secretlint 14.1.0 & \nm{w.SLc.cov} & \nm{w.SLc.miss} & \nm{w.SLc.nontest.miss} / \nm{w.SLc.nontest.cov} & \nm{w.SLc.dv.miss} / \nm{w.SLc.dv.cov} & \nm{w.SLc.restored.k} / \nm{w.SLc.restored.n} \\
+Nosey Parker 0.24.0 & \nm{w.NP.cov} & \nm{w.NP.miss} & \nm{w.NP.nontest.miss} / \nm{w.NP.nontest.cov} & \nm{w.NP.dv.miss} / \nm{w.NP.dv.cov} & \nm{w.NP.restored.k} / \nm{w.NP.restored.n} \\
+detect-secrets 1.5.0 & \nm{w.DS.cov} & \nm{w.DS.miss} & \nm{w.DS.nontest.miss} / \nm{w.DS.nontest.cov} & \nm{w.DS.dv.miss} / \nm{w.DS.dv.cov} & \nm{w.DS.restored.k} / \nm{w.DS.restored.n} \\
+AP & \nm{w.AP.cov} & \nm{w.AP.miss} & \nm{w.AP.nontest.miss} / \nm{w.AP.nontest.cov} & \nm{w.AP.dv.miss} / \nm{w.AP.dv.cov} & \nm{w.AP.restored.k} / \nm{w.AP.restored.n} \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-Table~\ref{tab:real} reports, for each scanner, the real values it reports in the canonical line and how many of those it misses in the line where they were written. The corpus holds \nm{w.occ} occurrences of \nm{w.distinctValues} distinct values from \nm{w.providers} providers.
+Figure~\ref{fig:realrates} and Table~\ref{tab:real} report, for each scanner, the real values it reports in the canonical line and how many of those it misses in the line where they were written.
 
-\textbf{The terminator defect costs real values.} Gitleaks~8.30.1 misses \nm{w.GLc.miss} of the \nm{w.GLc.cov} real values it reports in canonical form (\nm{w.GLc.rate}), and replacing only the character after the value restores every one of them. Betterleaks and both versions of Kingfisher miss \nm{w.KFc.rate}--\nm{w.BLc.rate}; the one-character edit restores every miss of Kingfisher~2.11.1 and all but two of Betterleaks' and of Kingfisher~2.20.0's, which the canonical prefix restores instead. The effect survives both controls for duplicated and placeholder values: outside test and documentation paths Gitleaks~8.30.1 misses \nm{w.GLc.nontest.miss} of \nm{w.GLc.nontest.cov} values (\nm{w.GLc.nontest.rate}), and counted by distinct value it misses \nm{w.GLc.dv.miss} of \nm{w.GLc.dv.cov}. The one-character edit never costs any scanner a detection on a line it already detects, so it changes what it is meant to change and nothing else; the canonical prefix costs only detect-secrets \nm{w.DS.sideLead}, because its keyword detector reads the variable name the prefix replaces.
+\textbf{The terminator allowlist costs real values, and one character is the cause.} Gitleaks~8.30.1 misses \nm{w.GLc.miss} of the \nm{w.GLc.cov} real values it reports in canonical form (\nm{w.GLc.rate}, \nm{w.GLc.rate.ci}), and replacing only the character after the value restores \nm{w.GLc.restored.k} of the \nm{w.GLc.restored.n}. Betterleaks misses \nm{w.BLc.rate} and Kingfisher~2.20.0 \nm{w.KFc.rate}, and the one-character edit restores \nm{w.BLc.restored.share} and \nm{w.KFc.restored.share} of their misses. The edit never costs any scanner a detection on a line it already detects, so it changes what it is meant to change and nothing else.
 
-\begin{table}[t]
-\caption{Context misses of the current Gitleaks-lineage scanners, by the character after the value. Every miss in a row with a following character is restored by the one-character edit, except two in each of the last two columns (caused by the text before the value).}
-\label{tab:follow}
-\small
-\begin{tabular}{@{}lrrrl@{}}
-\toprule
-After the value & GL 8.30.1 & BL 1.10.1 & KF 2.20.0 & Typical source \\
-\midrule
-\chr{\&} & \nm{w.GLc.fc.amp.miss} & \nm{w.BLc.fc.amp.miss} & \nm{w.KFc.fc.amp.miss} & another URL query parameter \\
-\chr{\textbackslash} & \nm{w.GLc.fc.backslash.miss} & \nm{w.BLc.fc.backslash.miss} & \nm{w.KFc.fc.backslash.miss} & an escaped string \\
-\chr{)} & \nm{w.GLc.fc.paren.miss} & \nm{w.BLc.fc.paren.miss} & \nm{w.KFc.fc.paren.miss} & a call argument \\
-\chr{\%} & \nm{w.GLc.fc.percent.miss} & \nm{w.BLc.fc.percent.miss} & \nm{w.KFc.fc.percent.miss} & URL-encoded text \\
-\chr{.} & \nm{w.GLc.fc.dot.miss} & \nm{w.BLc.fc.dot.miss} & \nm{w.KFc.fc.dot.miss} & the end of a sentence \\
-\chr{,} & \nm{w.GLc.fc.comma.miss} & \nm{w.BLc.fc.comma.miss} & \nm{w.KFc.fc.comma.miss} & a list or argument list \\
-\chr{<} & \nm{w.GLc.fc.lt.miss} & \nm{w.BLc.fc.lt.miss} & \nm{w.KFc.fc.lt.miss} & markup \\
-other & \nm{w.GLc.fc.other.miss} & \nm{w.BLc.fc.other.miss} & \nm{w.KFc.fc.other.miss} & \\
-\midrule
-all & \nm{w.GLc.miss} & \nm{w.BLc.miss} & \nm{w.KFc.miss} & \\
-\bottomrule
-\end{tabular}
-\end{table}
+\textbf{The effect is not an artefact of a few providers, test code or copies.} Outside test and documentation paths Gitleaks~8.30.1 misses \nm{w.GLc.nontest.miss} of \nm{w.GLc.nontest.cov} values (\nm{w.GLc.nontest.rate}); counted by distinct value, \nm{w.GLc.dv.miss} of \nm{w.GLc.dv.cov}. Leaving out any one of the five providers with the most misses leaves a rate between \nm{w.GLc.rob.lopoMin} and \nm{w.GLc.rob.lopoMax}, and leaving out the two largest together, \nm{w.GLc.rob.noTop2}; resampling providers instead of repositories gives an interval of \nm{w.GLc.rob.provCI}. Keyword-recognised formats are affected as well: of \nm{w.GLc.keyword.cov} keyword-anchored values Gitleaks~8.30.1 reports canonically, it misses \nm{w.GLc.keyword.miss}.
 
-\textbf{The characters that matter.} Table~\ref{tab:follow} breaks the misses down by the character after the value. The battery predicted \chr{)}, \chr{,} and \chr{\&}; real code adds characters the core battery never tried---a backslash in an escaped string, \chr{\%} in URL-encoded text, \chr{.} ending a sentence, \chr{<} in markup. Two providers account for most of Gitleaks~8.30.1's misses. Grafana API keys (\nm{w.GLc.p.grafana.miss}) lie mostly in test and documentation paths (\nm{w.GLc.p.grafana.nontest} outside them). Google API keys (\nm{w.GLc.p.gcp.miss}) are the opening example of Figure~\ref{fig:endings} at scale: \nm{w.GLc.p.gcp.fc.amp} of them are followed by \chr{\&}---a key in a URL with another parameter after it---and \nm{w.GLc.p.gcp.nontest} of the \nm{w.GLc.p.gcp.miss} lie outside test and documentation paths, the largest group there.
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{followchars.pdf}
+\caption{Context misses of the current Gitleaks-lineage scanners, by the character after the value in the line where it was written.}
+\label{fig:followchars}
+\end{figure}
+
+\textbf{The characters that matter.} Figure~\ref{fig:followchars} breaks the misses down by the character after the value. The battery predicted \chr{)}, \chr{,} and \chr{\&}; real code adds characters the core battery never tried---a backslash in an escaped string, \chr{\%} in URL-encoded text, \chr{.} ending a sentence, \chr{<} in markup. The Google API keys of the introduction are the largest group outside test code. Grafana API keys (\nm{w.GLc.p.grafana.miss} misses) lie mostly in test and documentation paths (\nm{w.GLc.p.grafana.nontest} outside them).
 
 \textbf{An upstream change confirms the mechanism.} Gitleaks~8.21.2 misses \nm{w.GL.p.aws.miss} of \nm{w.GL.p.aws.cov} real AWS access keys, \nm{w.GL.p.aws.fc.amp} of them before \chr{\&}. Between the two versions Gitleaks rewrote that one rule's ending from the allowlist to \verb|\b|---correct for an alphabet of letters and digits---and 8.30.1 misses \nm{w.GLc.p.aws.miss} of \nm{w.GLc.p.aws.cov}. The values are the same in both runs; the rule is what changed.
 
-\textbf{The word-boundary defect is rare in real values, and invisible to a context comparison.} Few real values end in a hyphen. Per distinct value, \nm{w.hyphenAdm.dvk} of the \nm{w.hyphenAdm.dv} of formats that admit one do (\nm{w.hyphenAdm.dvshare}), as a uniform final character predicts (\(1/64\approx1.6\%\)); per occurrence, \nm{w.hyphenAdm.k} of \nm{w.hyphenAdm.n} (\nm{w.hyphenAdm.share}, \nm{w.hyphenAdm.ci}). TruffleHog's context misses are few (\nm{w.THc.miss} of \nm{w.THc.cov}): values followed by \chr{\_} (\nm{w.THc.fc.under.miss}) or \chr{-} (\nm{w.THc.fc.hyphen.miss}), which its patterns read as possibly continuing the token. The hyphen defect does not show as a context miss at all, because it defeats the canonical line too: the closing quote follows the hyphen there as well. Compared with its repair (\S\ref{sec:rq4}), TruffleHog~3.100.1 misses \nm{w.rvb.THcR.control.gained} of the \nm{w.THcR.hyphen.n} hyphen-ending real values the repaired build reports, in the canonical line as in the real one.
-
-\textbf{Scanners with neither defect.} Nosey Parker misses \nm{w.NP.miss} of \nm{w.NP.cov} values, every one followed by \chr{\_} or \chr{-}, characters that could continue the credential, so that a rule cannot tell where it ends. detect-secrets misses \nm{w.DS.miss} of \nm{w.DS.cov}, \nm{w.DS.cause.text_before_value} of them because of the text \emph{before} the value: its keyword detector reads the variable name, which the canonical line supplies and many real lines do not.
+\textbf{The other strategies.} Trivy misses \nm{w.TVc.miss} of the \nm{w.TVc.cov} values it reports canonically (\S\ref{sec:rq2} explains the cause). TruffleHog's context misses are few (\nm{w.THc.miss} of \nm{w.THc.cov}), because its defect is in the value, not the context: few real values end in a hyphen---per distinct value \nm{w.hyphenAdm.dvk} of the \nm{w.hyphenAdm.dv} of formats that admit one (\nm{w.hyphenAdm.dvshare}), as a uniform final character predicts---but those that do are missed in the canonical line too, so a context comparison cannot show them. Compared with its repair (\S\ref{sec:rq4}), TruffleHog~3.100.1 misses \nm{w.rvb.THcR.control.gained} of the \nm{w.THcR.hyphen.n} hyphen-ending real values the repaired build reports, in every context. Nosey Parker misses \nm{w.NP.miss} of \nm{w.NP.cov}, each followed by a character that could continue the credential; detect-secrets misses \nm{w.DS.miss} of \nm{w.DS.cov}, \nm{w.DS.cause.text_before_value} of them because of the text \emph{before} the value, which its keyword detector reads.
 
 \begin{quote}
-\textbf{Answer to RQ2.} Yes. The terminator defect makes the current releases of Gitleaks, Betterleaks and Kingfisher miss \nm{w.KFc.rate}--\nm{w.GLc.rate} of the real credential values they report in canonical form, and replacing the one character after the value undoes \nm{w.BLc.restored.share}--\nm{w.GLc.restored.share} of those misses. The word-boundary defect is rare in real values, but TruffleHog misses \nm{w.rvb.THcR.control.gained} of the \nm{w.THcR.hyphen.n} hyphen-ending values its repair reports, in every context.
+\textbf{Answer to RQ1.} Yes. The current releases of Gitleaks, Betterleaks and Kingfisher miss \nm{w.KFc.rate}--\nm{w.GLc.rate} of the real credential values they report in canonical form, inside and outside test code, and the character after the value is the cause of \nm{w.BLc.restored.share}--\nm{w.GLc.restored.share} of those misses. The word-boundary defect is rare in real values but, where it occurs, it defeats every context.
 \end{quote}
 
 % ════════════════════════════════════════════════════════════════════════
-\section{RQ3: The Current Releases}
-\label{sec:rq3}
+\section{RQ2: Three Boundary Strategies, Eight Scanners}
+\label{sec:rq2}
 
-The battery was built from the tables of the versions in Table~\ref{tab:tools}'s ``Studied'' column. We regenerated it from the published seeded code---\nm{cur.files} files, the same types, samples and contexts---and ran it unchanged through the releases current on 2 December 2026 and through Betterleaks, whose table Kingfisher imports (Table~\ref{tab:current}). A type that a newer table added is not measured, since it was never in the battery.
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{heatmap.pdf}
+\caption{The battery: label-matched credential types that a context defeats entirely, per scanner (current releases where they exist). The hyphen column counts only types whose format admits a final hyphen.}
+\label{fig:heatmap}
+\end{figure}
 
-\begin{table}[t]
-\caption{The battery on the studied versions, on the current releases, and on the current releases repaired (\S\ref{sec:rq4}). Label-matched types a context defeats entirely; the hyphen rows count types whose generated format admits a final hyphen.}
-\label{tab:current}
-\small
-\setlength{\tabcolsep}{3.2pt}
-\begin{tabular}{@{}lrrrrrrrr@{}}
-\toprule
- & \multicolumn{3}{c}{Gitleaks} & \multicolumn{2}{c}{Betterleaks} & \multicolumn{2}{c}{Kingfisher} & \\
- & 8.21.2 & 8.30.1 & +R1P & 1.10.1 & +R1P & 2.11.1 & 2.20.0 & \\
-\midrule
-label-matched types & \nm{lm.GL} & \nm{GLc.lm} & \nm{GLcR.lm} & \nm{BLc.lm} & \nm{BLcR.lm} & \nm{lm.KF} & \nm{KFc.lm} & \\
-call argument, \chr{)} & \nm{prev.GL.in_parens} & \nm{GLc.in_parens} & \nm{GLcR.in_parens} & \nm{BLc.in_parens} & \nm{BLcR.in_parens} & \nm{prev.KF.in_parens} & \nm{KFc.in_parens} & \\
-query string, \chr{\&} & \nm{prev.GL.url_query_amp} & \nm{GLc.url_query_amp} & \nm{GLcR.url_query_amp} & \nm{BLc.url_query_amp} & \nm{BLcR.url_query_amp} & \nm{prev.KF.url_query_amp} & \nm{KFc.url_query_amp} & \\
-keyword argument, \chr{,} & \nm{prev.GL.trailing_comma} & \nm{GLc.trailing_comma} & \nm{GLcR.trailing_comma} & \nm{BLc.trailing_comma} & \nm{BLcR.trailing_comma} & \nm{prev.KF.trailing_comma} & \nm{KFc.trailing_comma} & \\
-\midrule
- & \multicolumn{3}{c}{TruffleHog} & & & & & \\
- & 3.82.13 & 3.100.1 & +R & & & & & \\
-\cmidrule(r){1-4}
-label-matched types & \nm{lm.TH} & \nm{THc.lm} & \nm{THcR.lm} & & & & & \\
-trailing hyphen & \nm{prev.TH.trailing_hyphen} / \nm{prev.TH.trailing_hyphen.of} & \nm{THc.trailing_hyphen} / \nm{THc.trailing_hyphen.of} & \nm{THcR.trailing_hyphen} / \nm{THcR.trailing_hyphen.of} & & & & & \\
-\bottomrule
-\end{tabular}
-\end{table}
+Figure~\ref{fig:heatmap} counts, for each scanner and context, the label-matched types the context defeats entirely. Three defect classes account for every large count, each the failure of one strategy of \S\ref{sec:background}.
 
-\textbf{Every defect persists.} A trailing \chr{)} defeats \nm{GLc.in_parens} of Gitleaks~8.30.1's \nm{GLc.lm} label-matched types (interval \nm{GLc.in_parens.ci}), \nm{BLc.in_parens} of Betterleaks~1.10.1's \nm{BLc.lm} and \nm{KFc.in_parens} of Kingfisher~2.20.0's \nm{KFc.lm}; a trailing hyphen defeats \nm{THc.trailing_hyphen} of the \nm{THc.trailing_hyphen.of} applicable types in TruffleHog~3.100.1. Between 8.21.2 and 8.30.1 Gitleaks corrected the group's syntax and added escaped line breaks, but left out the same source-code delimiters. It also rewrote its two Hugging Face rules, whose bespoke boundaries had rejected a following newline, into the common form: that fixed the newline failure and gave them the common form's defect. Nosey Parker (0.24.0) and detect-secrets (1.5.0) have had no release since the studied versions.
+\textbf{The terminator allowlist.} A call argument defeats \nm{GLc.in_parens} of Gitleaks~8.30.1's \nm{GLc.lm} label-matched types (interval \nm{GLc.in_parens.ci}), a following \chr{\&} \nm{GLc.url_query_amp} and a comma \nm{GLc.trailing_comma}; on 8.21.2, \nm{prev.GL.in_parens} of \nm{lm.GL}. The construct predicts the outcome rule by rule. In a full-table harness that generates from every Gitleaks~8.21.2 rule's own secret group ($n=\nm{ft.samples}$), every one of the \nm{ft.withGroup} analysed rules that end in the group is fragile, and \nm{ft.noGroupPass} of the \nm{ft.noGroup} that do not are robust; the two exceptions are Hugging Face rules with defects of their own.
 
-\textbf{Upstream drift is visible, and the battery separates it from the defect.} Two TruffleHog detectors, ApiMetrics and Atlassian~v1, had final classes that admitted a hyphen in 3.82.13 (\verb|[a-bA-Z0-9\S]|, \verb|[a-zA-Z-0-9]|) and admit only letters and digits in 3.100.1. Their hyphen-ending samples, generated from the old classes, are no longer credentials by the new rules, so those two misses are correct; they are the only two the repair of \S\ref{sec:rq4} leaves.
+\textbf{Inheritance.} Kingfisher is not built on Gitleaks' code: its engine derives from Nosey Parker's, it is written in Rust and matches on a different engine. Its table, however, is generated from Betterleaks', which keeps Gitleaks' expressions, terminator included, and the defect arrives at the same scale: a trailing \chr{)} defeats \nm{KFc.in_parens} of Kingfisher~2.20.0's \nm{KFc.lm} types and \nm{BLc.in_parens} of Betterleaks' \nm{BLc.lm}. A boundary assumption written into a rule table is data, and it travels wherever the table is reused.
+
+\textbf{The word-boundary anchor.} TruffleHog fails at most \nm{th.maxTerminatorFail} of its types in any terminator context, but a final hyphen defeats \nm{THc.trailing_hyphen} of the \nm{THc.trailing_hyphen.of} types whose class admits one in 3.100.1 (\nm{prev.TH.trailing_hyphen} of \nm{prev.TH.trailing_hyphen.of} in 3.82.13). Estimated from each type's own generator, \nm{th.hyphenMarginal100} of those types end in a hyphen at least once in a hundred draws. AP shares the strategy and the defect (\nm{prev.AP.trailing_hyphen} of \nm{prev.AP.trailing_hyphen.of}).
+
+\textbf{Required quotes.} An unquoted context---a YAML value, a \texttt{.env} line---defeats \nm{TVc.unquoted} of Trivy's \nm{TVc.lm} label-matched types, and a call argument \nm{TVc.in_parens}. Again the construct predicts the rule: all \nm{tq.enclosedDefeated} Trivy rules behind those failures enclose the secret in required quotes, and of the \nm{tq.notEnclosedPassing}~+~\nm{tq.enclosedPassing} rules that pass, only \nm{tq.enclosedPassing} does. AP's eight unquoted failures are its two rules of the same form.
+
+\textbf{Neither.} Nosey Parker fails at most \nm{np.maxTerminatorFail} of \nm{lm.NP} types in any terminator context, secretlint none of its \nm{SLc.lm}, and detect-secrets none of its \nm{lm.DS}. None of the defects is a cost of pattern-based detection.
+
+\textbf{Current releases.} Every defect persists in the release current on 2 December 2026. Between 8.21.2 and 8.30.1 Gitleaks corrected the group's syntax and added escaped line breaks, but left out the same source-code delimiters; it also rewrote two Hugging Face rules, whose own boundaries had rejected a following newline, into the common form, which fixed that failure and gave them the common form's defect. Two TruffleHog detectors narrowed their final classes to letters and digits between the versions, which the battery separates from the defect: their hyphen-ending samples are no longer credentials by the new rules.
 
 \begin{quote}
-\textbf{Answer to RQ3.} Both defect classes persist in the current release of every affected scanner at the scale measured on the studied versions, including the table Kingfisher imports.
+\textbf{Answer to RQ2.} Three boundary strategies produce three defect classes: an explicit terminator allowlist fails on the character after a credential (Gitleaks, and Kingfisher through an inherited table), an implicit word boundary on a credential's own final hyphen (TruffleHog, AP), and required quotes on any unquoted credential (Trivy, AP). In each, the construct predicts which rules fail, and all persist in the current releases.
+\end{quote}
+
+% ════════════════════════════════════════════════════════════════════════
+\section{RQ3: Why Tests Do Not See It}
+\label{sec:rq3}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{testsvsreal.pdf}
+\caption{The character after a credential in Gitleaks' own positive test examples, and in the real values of RQ1.}
+\label{fig:testsvsreal}
+\end{figure}
+
+\textbf{The scanners' own examples hold the context constant.} Gitleaks validates each rule against positive examples when it generates its table. Of its \nm{fx.gl.examples} examples over \nm{fx.gl.rules} rules, \nm{fx.gl.quoteEnd} put the secret before a quote or a line end, \nm{fx.gl.atIssue} before \chr{)}, \chr{,} or \chr{\&}, and \nm{fx.gl.rulesWithout} rules have no example before any of the three. Many rules build their examples from a shared set of templates: \nm{fx.gl.templatesActive} are active, and \nm{fx.gl.templatesTodo} are marked TODO, among them exactly the contexts the battery shows failing---a URL query parameter (\texttt{https://example.com?\{i\}Token=\{s\}\&fooBar=baz}), an unquoted CSV field and a comma suffix. Figure~\ref{fig:testsvsreal} sets the examples beside real code. The bulk of both is a quote or a line end; the difference is the tail, the \chr{\&}, \chr{)}, \chr{\%}, \chr{.} and \chr{,} that real code puts after a credential and the tests never do. Nosey Parker's \nm{fx.np.examples} rule examples include \nm{fx.np.paren} before \chr{)} and \nm{fx.np.comma} before \chr{,}; Kingfisher~2.20.0 ships examples for \nm{fx.kf.rulesWith} of its \nm{fx.kf.rules} rules. For \nm{fx.th.none} of TruffleHog's \nm{fx.th.patterns} patterns whose final class admits a non-word character, no string in the detector's unit tests ends in one.
+
+\textbf{A regular-expression test generator does not see it either.} EGRET derives test strings from an expression and labels each a match or a non-match by the expression itself. On the \nm{eg.analysed} of Gitleaks~8.30.1's \nm{eg.rules} terminator rules it can parse, it generates \nm{eg.strings} strings, and for \nm{eg.exposing} rules one of them is a valid secret followed by \chr{)}, \chr{,} or \chr{\&}. Had it generated one, its oracle would have labelled it a correct non-match: the rule rejecting what its expression rejects. The input generator and the oracle are both missing. Boundary-mutation testing supplies both: inputs that vary only the context, and a relation under which a rejection in one context and an acceptance in another is a failure.
+
+\begin{quote}
+\textbf{Answer to RQ3.} The scanners' tests write credentials where their authors write them, and the contexts that fail are those the tests never visit---in Gitleaks' case, those its own test templates leave as TODO. A test generator whose oracle is the expression cannot flag a context the expression rejects.
 \end{quote}
 
 % ════════════════════════════════════════════════════════════════════════
 \section{RQ4: Repairs}
 \label{sec:rq4}
 
-A repair to a boundary construct can fail in the direction a test of the defect does not probe: it can become \emph{stricter} than the construct it replaces. Every repair below therefore only widens what a rule accepts, so that it cannot lose a match the original makes, and each is checked three ways: on the battery that found the defect, on the real values of RQ2, and on a corpus of real code for findings it adds \emph{and} removes---\nm{rc.repos} pinned open-source projects in \nm{rc.languagesWord} languages, \nm{rc.files} files and \nm{rc.lines} lines.
+A repair to a boundary construct can fail in the direction a test of the defect does not probe: it can become \emph{stricter} than the construct it replaces. Every repair below therefore only widens what a rule accepts, so that it cannot lose a match the original makes, and each is checked three ways: on the battery that found the defect, on the real values of RQ1, and on a corpus of real code for findings it adds \emph{and} removes---\nm{rc.repos} pinned open-source projects in \nm{rc.languagesWord} languages, \nm{rc.files} files and \nm{rc.lines} lines.
 
 \textbf{Two repairs for the terminator.} \emph{R1P} keeps the allowlist and adds the delimiters of source code it omits---\chr{,} \chr{)} \chr{]} \chr{\}} \chr{>} \chr{<} \chr{\&} and the backslash. \emph{R2P} replaces the allowlist with the complement of the credential's own alphabet, keeping every character and escape sequence the original accepts. Both apply to every rule that ends in the shared group except the \texttt{generic-*} catch-alls: \nm{rep.gl830.rules} rules of Gitleaks~8.30.1 and \nm{rep.bl1101.rules} of Betterleaks~1.10.1. The catch-alls are excluded on evidence: on the studied Gitleaks, the same change to \texttt{generic-api-key} added \nm{rep.gl.R1.added} (R1) and \nm{rep.gl.R2.added} (R2) findings on the real-code corpus, none of them a credential on inspection (test fixtures, mocks, identifiers), while the provider rules added none. For \textbf{TruffleHog}, each pattern that ends in \verb|\b| after a class with a non-word character ends instead in \verb+(?:\b|\W|$)+, which accepts everything \verb|\b| accepts and does not capture.
 
 \begin{table}[t]
-\caption{Repairs of the current releases. Battery: label-matched types a context defeats entirely. Real values: context misses (RQ2), and values the repair detects that the original does not in their real lines; no repair loses one in any condition. Real code: findings on \nm{rc.linesM} million lines.}
+\caption{Repairs of the current releases. Battery: label-matched types a context defeats entirely. Real values: context misses (RQ1), and values the repair detects that the original does not in their real lines; no repair loses one in any condition. Real code: findings on \nm{rc.linesM} million lines.}
 \label{tab:repairs}
 \small
 \setlength{\tabcolsep}{4pt}
@@ -395,7 +347,7 @@ TruffleHog 3.100.1 & original & \nm{THc.trailing_hyphen} / \nm{THc.trailing_hyph
 \smallskip
 \footnotesize
 \textsuperscript{a}\,\texttt{azure-ad-client-secret}, whose own terminator admits \chr{)} and \chr{,} but not \chr{\&}; neither repair touches it.
-\textsuperscript{b}\,ApiMetrics and Atlassian~v1, whose classes 3.100.1 narrowed to letters and digits (\S\ref{sec:rq3}).
+\textsuperscript{b}\,ApiMetrics and Atlassian~v1, whose classes 3.100.1 narrowed to letters and digits (\S\ref{sec:rq2}).
 \textsuperscript{c}\,The two findings are one URI match that the unmodified release itself reports in some runs and not others.
 \end{table}
 
@@ -403,7 +355,7 @@ TruffleHog 3.100.1 & original & \nm{THc.trailing_hyphen} / \nm{THc.trailing_hyph
 
 \textbf{What widening adds.} A widened rule can report what the original could not, and those additions are the repair's cost to inspect. On real code there are none: Gitleaks~8.30.1 reports \nm{rc.gl830.findings} findings and Betterleaks \nm{rc.bl1101.findings} with the original table and with each repair, none added and none removed. On the battery, R2P newly reports \nm{GLcR2.gained} types for Gitleaks and \nm{BLcR2.gained} for Betterleaks, values that another tool's table declares wider than the rule (TruffleHog's Square format admits \chr{+} and \chr{=}); R2P reports them truncated at the first character outside the rule's alphabet. That is a detection under the right provider with an incomplete secret, and we count it as neither a gain nor a loss.
 
-\textbf{TruffleHog.} The repair changes \nm{rep.th382.patterns} patterns in 3.82.13 and \nm{rep.th3100.patterns}, in \nm{rep.th3100.files} files, in 3.100.1. We rebuilt the tagged commit with the release's own toolchain, read from its build information (go1.27.4, statically linked), and the rebuild reports what the release reports on every file of every real-value condition and on all \nm{rc.files} real-code files. Repaired, a final hyphen defeats \nm{THcR.trailing_hyphen} of the \nm{THcR.trailing_hyphen.of} applicable battery types, against \nm{THc.trailing_hyphen}, and those two are the types whose classes no longer admit a hyphen. On real values it gains the \nm{w.rvb.THcR.line.gained} hyphen-ending values of RQ2 and loses none. On real code it keeps \nm{rc.th3100.repaired} of the release's \nm{rc.th3100.release} stable findings; the \nm{rc.th3100.removed} it lacks are one URI match in one test file that the release itself reports \nm{rc.th3100.flickerLo} or \nm{rc.th3100.flickerHi} times from run to run (\nm{rc.th3100.flickerRuns} runs of each build), and the repair does not touch that detector.
+\textbf{TruffleHog.} The repair changes \nm{rep.th382.patterns} patterns in 3.82.13 and \nm{rep.th3100.patterns}, in \nm{rep.th3100.files} files, in 3.100.1. We rebuilt the tagged commit with the release's own toolchain, read from its build information (go1.27.4, statically linked), and the rebuild reports what the release reports on every file of every real-value condition and on all \nm{rc.files} real-code files. Repaired, a final hyphen defeats \nm{THcR.trailing_hyphen} of the \nm{THcR.trailing_hyphen.of} applicable battery types, against \nm{THc.trailing_hyphen}, and those two are the types whose classes no longer admit a hyphen. On real values it gains the \nm{w.rvb.THcR.line.gained} hyphen-ending values of RQ1 and loses none. On real code it keeps \nm{rc.th3100.repaired} of the release's \nm{rc.th3100.release} stable findings; the \nm{rc.th3100.removed} it lacks are one URI match in one test file that the release itself reports \nm{rc.th3100.flickerLo} or \nm{rc.th3100.flickerHi} times from run to run (\nm{rc.th3100.flickerRuns} runs of each build), and the repair does not touch that detector.
 
 \textbf{The studied versions.} The same checks hold where the defects were found. R1P on Gitleaks~8.21.2 leaves \nm{rep.gl.R1P.fragile} of \nm{ft.fragile} fragile rules (the catch-all), recovers \nm{w.rvb.GLR.line.gained} of its \nm{w.GL.miss} real-value misses, and leaves its \nm{rep.gl.before} real-code findings unchanged. The TruffleHog repair on 3.82.13 brings the hyphen failures from \nm{rep.th.hyphenBefore} of \nm{rep.th.hyphenTypes} types to \nm{rep.th.hyphenAfter}, with no type newly failing and the same \nm{rep.th382.findings} findings on real code.
 
@@ -412,10 +364,11 @@ TruffleHog 3.100.1 & original & \nm{THc.trailing_hyphen} / \nm{THc.trailing_hyph
 \end{quote}
 
 % ════════════════════════════════════════════════════════════════════════
+
 \section{Discussion}
 \label{sec:discussion}
 
-\textbf{Fixtures hold the deciding variable constant.} Every scanner in this study passes its own tests, and every defect here is invisible to them for the same reason: a fixture writes a credential once, in the position its author had in mind, and an anchoring construct takes effect only where the credential meets its surroundings. Boundary-mutation testing needs nothing from a rule's author beyond the expression already written---the values come from the rule, the contexts are shared by every rule, and the oracle is the rule itself---so it can run in a rule table's own continuous integration and fail the commit that adds a rule ending in an allowlist that rejects \chr{)}.
+\textbf{Fixtures hold the deciding variable constant.} Every scanner in this study passes its own tests, and RQ3 shows why the defects are invisible to them: an example writes a credential where its author had it in mind, and an anchoring construct takes effect only where the credential meets its surroundings. Boundary-mutation testing needs nothing from a rule's author beyond the expression already written---the values come from the rule, the contexts are shared by every rule, and the oracle is the rule itself---so it can run in a rule table's own continuous integration and fail the commit that adds a rule ending in an allowlist that rejects \chr{)}.
 
 \textbf{Rule tables are a supply chain.} The Kingfisher result is the one a single-tool study cannot produce. Its maintainers imported a table, translated it to another engine and filtered it with their own logic, and the defect arrived intact, at the same scale. A boundary assumption is data, not code: it travels wherever the table does, and so does its repair. The fix for Kingfisher's misses is a fix to Betterleaks' table.
 
@@ -428,13 +381,13 @@ TruffleHog 3.100.1 & original & \nm{THc.trailing_hyphen} / \nm{THc.trailing_hyph
 \section{Threats to Validity}
 \label{sec:threats}
 
-\textbf{Construct validity.} Generated credentials are valid by the rule, not by the provider; RQ2 exists because of that gap, and answers it on real values. Whether those values are live credentials is unknown by design: we never use or verify one. The question is how a scanner treats a value of a provider's format in the line where someone wrote it, and that does not depend on whether the provider would still accept it. Detection is judged by label matching on provider names; in the paired design an error in it affects both conditions of a comparison and cannot create a context effect, but it can move a value in or out of a scanner's covered set. A miss in a real line could be intended---a scanner may deliberately ignore a line it judges to be a test---and two controls bound this: lines carrying a suppression directive are excluded, and the file name, through which path-based allowlists act, is the same in \ctx{control} and \ctx{line} and varied only in \ctx{file}.
+\textbf{Construct validity.} Generated credentials are valid by the rule, not by the provider; RQ1 answers that gap on real values. Whether those values are live credentials is unknown by design: we never use or verify one. The question is how a scanner treats a value of a provider's format in the line where someone wrote it, and that does not depend on whether the provider would still accept it. Detection is judged by label matching on provider names; in the paired design an error in it affects both conditions of a comparison and cannot create a context effect, but it can move a value in or out of a scanner's covered set. A miss in a real line could be intended---a scanner may deliberately ignore a line it judges to be a test---and two controls bound this: lines carrying a suppression directive are excluded, and the file name, through which path-based allowlists act, is the same in \ctx{control} and \ctx{line} and varied only in \ctx{file}.
 
 \textbf{Internal validity.} Defects in our own harnesses were found throughout, each by a number that looked wrong, and each is fixed with a regression test in the package: among them a line splitter that broke JSON records on Unicode separators (a crash for one scanner, silently dropped findings for two), a provider count that let a junk substring make a real literal ambiguous, and lines carrying a scanner's suppression directive counted as misses. Our first source build of TruffleHog~3.100.1 differed from the release on three detections; the release's build information, read after unpacking it, named a different toolchain, and the rebuild with that toolchain agrees with the release on every file of every condition. TruffleHog is not deterministic on identical input, so it is run three times and only stable detections are kept.
 
-\textbf{External validity.} The real values are those code search returns for distinctive prefixes, ranked by the search engine and capped per query, so they are not a random sample of credentials, and formats recognised only by a nearby keyword are not in them. GitHub's push protection can block some live formats before they reach public code, which may tilt the corpus towards test and example values; \nm{w.testShare} of occurrences lie in test, documentation or example paths, and we report rates outside them. Four scanners are measured in their studied and current releases, and their tables change between releases (\S\ref{sec:rq3}); Nosey Parker and detect-secrets have had no release since the studied versions.
+\textbf{External validity.} The real values are those code search returns for distinctive prefixes, ranked by the search engine and capped at 1{,}000 results per query, so they are not a random sample of credentials; keyword-recognised values come from the same files and are taken only in the assignment form, so they under-represent other ways of writing them. GitHub's push protection can block some live formats before they reach public code, which may tilt the corpus towards test and example values; \nm{w.testShare} of occurrences lie in test, documentation or example paths, and we report rates outside them. Four scanners are measured in two releases, and their tables change between them (\S\ref{sec:rq2}); Trivy and secretlint are measured in their current release only, and Nosey Parker and detect-secrets have had no release since the studied versions.
 
-\textbf{Conclusion validity.} Types of one provider share failure modes, so battery shares carry provider-cluster intervals; values from one repository are correlated, so real-value rates carry repository-cluster intervals. Counts of types defeated \emph{entirely} are robust to sampling noise in the per-sample rates.
+\textbf{Conclusion validity.} Types of one provider share failure modes, so battery shares carry provider-cluster intervals; values from one repository are correlated, so real-value rates carry repository-cluster intervals, and we report provider-cluster intervals and leave-one-provider-out rates for them as well. Counts of types defeated \emph{entirely} are robust to sampling noise in the per-sample rates.
 
 \section{Related Work}
 \label{sec:related}

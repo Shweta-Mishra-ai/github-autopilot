@@ -297,7 +297,44 @@ def follow_chars():
     plt.close(fig)
 
 
+def tests_vs_real():
+    """The character after a credential: in Gitleaks' own test examples, and
+    in real code (all real-value occurrences)."""
+    fx = _load("fixture_contexts.json")["gitleaks@8.30.1"]["by_following_character"]
+    w = _load("wild_literals_analysis.json")["follow_classes"]
+    def bucket(d):
+        out = {"quote": 0, "line end": 0, "whitespace": 0, "\\": 0, "&": 0, ")": 0, "%": 0,
+               ".": 0, ",": 0, "other": 0}
+        for k, v in d.items():
+            key = {"quote": "quote", "EOL": "line end", "newline": "line end", "whitespace": "whitespace",
+                   "\\": "\\", "&": "&", ")": ")", "%": "%", ".": ".", ",": ","}.get(k, "other")
+            out[key] += v
+        tot = sum(out.values())
+        return {k: 100 * v / tot for k, v in out.items()}
+    a, b = bucket(fx), bucket(w)
+    cats = list(a)
+    import numpy as np
+    y = np.arange(len(cats))
+    fig, ax = plt.subplots(figsize=(5.6, 2.5))
+    ax.barh(y - 0.19, [a[c] for c in cats], height=0.36, color="#9aa5b1", label="Gitleaks' own test examples")
+    ax.barh(y + 0.19, [b[c] for c in cats], height=0.36, color=BLUE, label="real values in public code")
+    for i, c in enumerate(cats):
+        for off, v in ((-0.19, a[c]), (0.19, b[c])):
+            ax.text(v + 0.8, i + off, f"{v:.1f}%", va="center", fontsize=5.8, color=TEXT2)
+    ax.set_yticks(y, cats, family="DejaVu Sans Mono", fontsize=7)
+    ax.invert_yaxis()
+    ax.set_xlabel("% of credentials followed by this character", fontsize=7)
+    ax.set_xlim(0, max(max(a.values()), max(b.values())) + 9)
+    _axes_style(ax)
+    ax.legend(fontsize=6.6, frameon=False, loc="lower right")
+    fig.tight_layout()
+    fig.savefig(os.path.join(OUT, "testsvsreal.pdf"))
+    fig.savefig(os.path.join(OUT, "testsvsreal.png"), dpi=200)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
+    tests_vs_real()
     overview()
     heatmap()
     real_rates()

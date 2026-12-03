@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -229,6 +230,53 @@ def repairs_current(n):
         n["rc.th3100.flickerRuns"] = str(len(f["uri_findings_per_run"]["trufflehog 3.100.1 (release)"]))
 
 
+def fixtures_and_baseline(n):
+    """The scanners' own tests (bench_fixtures.py), the EGRET baseline, the
+    new scanners on the battery and Trivy's quote-enclosed rules."""
+    fx = load("fixture_contexts.json")
+    if fx:
+        g = fx["gitleaks@8.30.1"]
+        n["fx.gl.examples"], n["fx.gl.rules"] = th(g["n_examples"]), th(g["n_rules"])
+        n["fx.gl.quoteEnd"] = pct(g["share_quote_or_line_end"])
+        n["fx.gl.atIssue"] = th(g["before_paren_comma_amp"])
+        n["fx.gl.rulesAtIssue"] = th(len(g["rules_with_an_example_before_paren_comma_amp"]))
+        n["fx.gl.rulesWithout"] = th(g["n_rules"] - len(g["rules_with_an_example_before_paren_comma_amp"]))
+        n["fx.gl.templatesActive"] = th(g["sample_templates"]["active"])
+        n["fx.gl.templatesTodo"] = th(len(g["sample_templates"]["todo"]))
+        assert {"url - query parameter", "csv - unquoted", "misc - comma suffix"} <= set(g["sample_templates"]["todo"])
+        npx = fx["noseyparker@0.24.0"]
+        n["fx.np.examples"], n["fx.np.rules"] = th(npx["n_examples"]), th(npx["n_rules_with_examples"])
+        n["fx.np.paren"] = th(npx["by_following_character"].get(")", 0))
+        n["fx.np.comma"] = th(npx["by_following_character"].get(",", 0))
+        n["fx.np.quoteEnd"] = pct(npx["share_quote_or_line_end"])
+        k = fx["kingfisher@2.20.0"]
+        n["fx.kf.rulesWith"], n["fx.kf.rules"] = th(k["n_rules_with_examples"]), th(k["n_rules"])
+        t = fx["trufflehog@3.100.1"]
+        n["fx.th.patterns"] = th(t["n_patterns_admitting_a_non_word_final_character"])
+        n["fx.th.none"] = th(t["patterns_with_none"])
+    eg = load("egret_baseline.json")
+    if eg:
+        n["eg.rules"], n["eg.analysed"] = th(eg["rules_ending_in_group"]), th(eg["rules_analysed"])
+        n["eg.strings"], n["eg.agree"] = th(eg["strings_generated"]), th(eg["labels_agreeing_with_python_re"])
+        n["eg.exposing"] = th(eg["rules_with_an_input_exposing_paren_comma_or_amp"])
+    nt = load("multitool_newtools_bench.json")
+    if nt:
+        for name, key in (("trivy@0.77.0", "TVc"), ("secretlint@14.1.0", "SLc")):
+            t = nt["tools"][name]
+            n[f"{key}.lm"] = th(t["label_matched_total"])
+            for c in CONTEXTS:
+                v = t["defect_prevalence"].get(c)
+                if v:
+                    n[f"{key}.{c}"], n[f"{key}.{c}.of"] = th(v["total_failure"]), th(v["types"])
+    tq = load("trivy_quote_enclosure.json")
+    if tq:
+        n["tq.rules"] = th(tq["rules"])
+        n["tq.enclosedDefeated"] = th(tq["enclosed_and_defeated_unquoted"])
+        n["tq.notEnclosedDefeated"] = th(len(tq["not_enclosed_and_defeated"]))
+        n["tq.enclosedPassing"] = th(len(tq["enclosed_not_defeated"]))
+        n["tq.notEnclosedPassing"] = th(tq["not_enclosed_not_defeated"])
+
+
 # ── the battery through the current releases ────────────────────────────────
 CURRENT = {"gitleaks@8.30.1": "GLc", "gitleaks@8.30.1+R1P": "GLcR",
            "betterleaks@1.10.1": "BLc", "betterleaks@1.10.1+R1P": "BLcR",
@@ -299,7 +347,8 @@ WILD_TOOLS = {"autopilot@38b2013": "AP", "gitleaks@8.21.2": "GL", "trufflehog@3.
               "kingfisher@2.20.0": "KFc", "gitleaks@8.21.2+R1P": "GLR", "gitleaks@8.30.1+R": "GLcR",
               "betterleaks@1.10.1+R": "BLcR", "trufflehog@3.100.1+R": "THcR",
               "trufflehog@3.100.1-src": "THcSrc", "autopilot@current": "APc",
-              "gitleaks@8.30.1+R2P": "GLcR2", "betterleaks@1.10.1+R2P": "BLcR2"}
+              "gitleaks@8.30.1+R2P": "GLcR2", "betterleaks@1.10.1+R2P": "BLcR2",
+              "trivy@0.77.0": "TVc", "secretlint@14.1.0": "SLc"}
 
 
 SAFE = {"&": "amp", "\\": "backslash", ")": "paren", ",": "comma", "%": "percent", ".": "dot",
@@ -313,6 +362,8 @@ def wild(n):
     if not w:
         return
     n["w.occ"] = th(w["n_occurrences"])
+    ba = w.get("n_by_anchor", {})
+    n["w.occ.prefix"], n["w.occ.keyword"] = th(ba.get("prefix", 0)), th(ba.get("keyword", 0))
     n["w.files"] = th(w["n_files"])
     n["w.repos"] = th(w["n_repositories"])
     n["w.providers"] = th(w["n_providers"])
@@ -392,6 +443,28 @@ def wild(n):
         listed = {"&", "\\", ")", "%", ".", ",", "<"}
         n[f"w.{s}.fc.other.miss"] = th(sum(v["context_misses"] for c, v in t["by_follow"].items()
                                           if c not in listed))
+        ba = t.get("by_anchor")
+        if ba:
+            for k in ("prefix", "keyword"):
+                v = ba[k]
+                n[f"w.{s}.{k}.cov"], n[f"w.{s}.{k}.miss"] = th(v["covered"]), th(v["context_misses"])
+                n[f"w.{s}.{k}.restored"] = th(v["restored_by_edit"])
+                n[f"w.{s}.{k}.withFollow"] = th(v["with_following_character"])
+                if v["covered"]:
+                    n[f"w.{s}.{k}.rate"] = pct(v["context_misses"] / v["covered"])
+        rb = t.get("robustness")
+        if rb:
+            if rb["rate_without_top_two_providers"] is not None:
+                n[f"w.{s}.rob.noTop2"] = pct(rb["rate_without_top_two_providers"])
+            if rb["provider_cluster95"]:
+                n[f"w.{s}.rob.provCI"] = ci_pct(rb["provider_cluster95"])
+            rw_ = rb["rate_without_provider"]
+            if rw_:
+                vals = [v for v in rw_.values() if v is not None]
+                n[f"w.{s}.rob.lopoMin"], n[f"w.{s}.rob.lopoMax"] = pct(min(vals)), pct(max(vals))
+            for lang, v in rb["by_language"].items():
+                key = re.sub(r"[^A-Za-z]", "", lang) or "other"
+                n[f"w.{s}.lang.{key}.cov"], n[f"w.{s}.lang.{key}.miss"] = th(v["covered"]), th(v["context_misses"])
         fe = t["file_name_effect"]
         n[f"w.{s}.fileLost"], n[f"w.{s}.fileGained"] = th(fe["lost_by_file_name"]), th(fe["gained_by_file_name"])
     # The published per-occurrence records must re-derive the analysis.
@@ -444,7 +517,7 @@ def wild(n):
 
 def generate():
     n = {}
-    for f in (battery, fulltable, realcode, repairs, repairs_current, current, wild):
+    for f in (battery, fulltable, realcode, repairs, repairs_current, current, fixtures_and_baseline, wild):
         f(n)
     lines = ["% Generated by make_numbers.py from results/; do not edit."]
     for k in sorted(n):

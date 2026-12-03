@@ -808,7 +808,11 @@ def _is_false_positive(value: str, word_rules: bool = True) -> bool:
     return word_rules and not has_material and _has_placeholder_word(value)
 
 
-_STRING_LITERAL = re.compile(r"""(['"])(?:\\.|(?!\1).)*\1""")
+# The two branches must not overlap: with `(?!\1).` a backslash could be read
+# by either branch, so an unclosed string full of escapes (escaped JSON is
+# common) had 2**n ways to fail -- 0.6 s at 22 escapes, hours at 40, and the
+# whole scan stalled on one line. `[^\\\n]` leaves backslashes to `\\.` alone.
+_STRING_LITERAL = re.compile(r"""(['"])(?:\\.|(?!\1)[^\\\n])*\1""")
 
 
 def _is_test_line(line: str) -> bool:

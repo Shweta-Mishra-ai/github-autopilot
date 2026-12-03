@@ -41,7 +41,10 @@ _LINE_MASKS = (
 # marker ("+", "-", " ") or the numbered view's gutter ("    42 + | ",
 # "       - | "). The "+" is how the model — and grounding, which parses the
 # same masked patch — knows a line was added.
-_GUTTER = re.compile(r"^(?:\s*\d*\s*[+\- ]\s*\|\s?|[+\- ])")
+# Exactly the shapes numbered_patch() writes ("{n:>6} + | ", "{'':>6} - | ",
+# "{n:>6}   | "). Three `\s*` around a class that also takes a space made a
+# line of spaces with no `|` cubic to reject: 3,000 spaces did not finish.
+_GUTTER = re.compile(r"^(?: *\d* [+\- ] \| ?|[+\- ])")
 
 
 def _split_gutter(line: str) -> tuple[str, str]:

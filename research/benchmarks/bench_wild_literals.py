@@ -337,6 +337,27 @@ def line_occurrences(line, by_prefix, prefix_re, provider_of):
     return kept, skipped
 
 
+_LANG = {"py": "Python", "ipynb": "Python", "js": "JavaScript", "mjs": "JavaScript", "cjs": "JavaScript",
+         "jsx": "JavaScript", "ts": "TypeScript", "tsx": "TypeScript", "go": "Go", "java": "Java",
+         "kt": "Kotlin", "rb": "Ruby", "php": "PHP", "cs": "C#", "rs": "Rust", "swift": "Swift",
+         "sh": "Shell", "bash": "Shell", "zsh": "Shell", "ps1": "PowerShell",
+         "yml": "YAML", "yaml": "YAML", "json": "JSON", "toml": "TOML", "ini": "INI/conf",
+         "cfg": "INI/conf", "conf": "INI/conf", "properties": "INI/conf", "env": ".env",
+         "md": "Markdown", "rst": "Docs", "txt": "Text", "html": "HTML", "htm": "HTML",
+         "vue": "JavaScript", "xml": "XML", "tf": "Terraform", "dart": "Dart", "c": "C/C++",
+         "cpp": "C/C++", "h": "C/C++", "sql": "SQL", "log": "Log"}
+
+
+def file_language(path):
+    """A coarse language for a file, from its name. .env files (and
+    .env.local etc.) are named, not suffixed."""
+    name = os.path.basename(path).lower()
+    if name == ".env" or name.startswith(".env."):
+        return ".env"
+    ext = name.rsplit(".", 1)[-1] if "." in name else ""
+    return _LANG.get(ext, "other")
+
+
 def keyword_anchor_types():
     """The battery's keyword types: a provider keyword (the rule's own keyword
     pattern) and the secret's pattern. Generic providers cannot be
@@ -480,6 +501,7 @@ def stage_extract():
                     "path": rec["path"], "blob": rec["blob"], "line_no": ln,
                     "query_prefix": rec["prefix"], "types": tids, "providers": prov,
                     "anchor": "keyword" if kw_ident else "prefix",
+                    "language": file_language(rec["path"]),
                     "follow": follow_class(line[e] if e < len(line) else ""),
                     "precede": follow_class(line[s - 1] if s > 0 else ""),
                     "last_char": v[-1], "length": len(v),
@@ -929,6 +951,8 @@ def stage_analyse():
                 continue
             rows.append({"repo": o["repo"], "follow": o["follow"],
                          "anchor": o.get("anchor", "prefix"),
+                         "language": o.get("language") or file_language(o["path"]),
+                         "provider": o["providers"][0],
                          "providers": o["providers"],
                          "value_group": o.get("value_group", o["id"]),
                          "hyphen": o["last_char"] == "-",
@@ -976,8 +1000,22 @@ def stage_analyse():
         editable = [r for r in miss if r["follow_edit"] is not None]
         for r in editable:
             r["restored"] = r["follow_edit"]
+        # Robustness. The effect must not hinge on one provider: the rate with
+        # each of the five commonest providers among the misses left out, and
+        # an interval that resamples providers instead of repositories.
+        def rate(rs):
+            return round(sum(r["miss"] for r in rs) / len(rs), 4) if rs else None
+        top = [p for p, _ in miss_prov.most_common(5)]
+        robustness = {
+            "rate_without_provider": {p: rate([r for r in rows if p not in r["providers"]]) for p in top},
+            "rate_without_top_two_providers": rate([r for r in rows if not set(top[:2]) & set(r["providers"])]),
+            "provider_cluster95": _cluster_ci([{**r, "repo": r["provider"]} for r in rows], "miss")
+            if n_cov > 1 else None,
+            "by_language": {lang: {"covered": n, "context_misses": sum(r["miss"] for r in rows if r["language"] == lang)}
+                            for lang, n in Counter(r["language"] for r in rows).most_common(12)}}
         out["tools"][name] = {
             "kind": kind,
+            "robustness": robustness,
             # Each value counted once: covered in control is a property of the
             # value alone, and a value has a context miss if any of its lines does.
             "distinct_values": {"covered": len({r["value_group"] for r in rows}),
@@ -1080,6 +1118,7 @@ def stage_export(dest):
         for o in occ:
             sid = f"s{int(o['id'][1:]):07d}"
             rec = {"id": o["id"], "anchor": o.get("anchor", "prefix"),
+                   "language": o.get("language"),
                    "providers": o["providers"], "types": o["types"],
                    "follow": o["follow"], "precede": o["precede"],
                    "ends_in_hyphen": o["last_char"] == "-", "length": o["length"],

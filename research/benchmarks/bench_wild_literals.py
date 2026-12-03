@@ -116,6 +116,11 @@ def _p(*parts):
 
 # ── the types ───────────────────────────────────────────────────────────────
 def all_types():
+    # keyword_heads() decides whether a rule has a keyword by drawing samples
+    # from the global generator, so the battery seeds it before building types;
+    # seeding the same way here, with the same call order, gives the battery's
+    # exact type set (checked against its recorded strata in the tests).
+    random.seed(bm.SEED)
     cfg = tomllib.loads(open(gl.GITLEAKS_TOML, "rb").read().decode())
     th, _ = tt.types_trufflehog(tt.TRUFFLEHOG_SRC)
     glt = [t for t in tt.types_gitleaks(cfg) if t["id"] != f"GL:{gl.GENERIC}"]
@@ -382,8 +387,63 @@ def keyword_anchor_types():
         except re.error:
             continue
         out.append({"id": t["id"], "provider": per_type[t["id"]]["provider"],
-                    "kw": kw, "kw_src": t["kw_pattern"], "secret": sec})
+                    "kw": kw, "kw_src": t["kw_pattern"], "secret": sec,
+                    "kw_needs": required_literals(t["kw_pattern"])})
     return out
+
+
+def required_literals(pattern, min_len=3):
+    """Lower-case strings at least one of which occurs in every match of
+    `pattern` (lower-cased), or None when that cannot be shown. A line holding
+    none of them cannot match, so the keyword pattern need not run on it: a
+    prefilter that only skips work, never a match (checked in the tests and
+    against the corpus). Conservative: anything not understood gives None."""
+    try:
+        import re._parser as sre
+        from re._constants import (LITERAL, IN, SUBPATTERN, BRANCH, MAX_REPEAT,
+                                   MIN_REPEAT, POSSESSIVE_REPEAT, ATOMIC_GROUP)
+        tree = sre.parse(pattern)
+    except Exception:  # noqa: BLE001 - unknown syntax: no prefilter
+        return None
+
+    def one_char(op, av):
+        if op == LITERAL:
+            return chr(av).lower()
+        if op == IN:  # a class of one letter in either case, e.g. [Ee]
+            chars = {chr(v).lower() for o, v in av if o == LITERAL}
+            if len(chars) == 1 and all(o == LITERAL for o, _ in av):
+                return chars.pop()
+        return None
+
+    def best(cands):
+        cands = [c for c in cands if c and min(map(len, c)) >= min_len]
+        return max(cands, key=lambda c: min(map(len, c))) if cands else None
+
+    def seq(items):
+        cands, run = [], ""
+        for op, av in items:
+            ch = one_char(op, av)
+            if ch is not None:
+                run += ch
+                continue
+            if run:
+                cands.append({run})
+                run = ""
+            if op == SUBPATTERN:
+                cands.append(seq(av[-1]))
+            elif op == ATOMIC_GROUP:
+                cands.append(seq(av))
+            elif op == BRANCH:
+                alts = [seq(b) for b in av[1]]
+                if all(alts):
+                    cands.append(set().union(*alts))
+            elif op in (MAX_REPEAT, MIN_REPEAT, POSSESSIVE_REPEAT) and av[0] >= 1:
+                cands.append(seq(av[2]))
+        if run:
+            cands.append({run})
+        return best(cands)
+
+    return seq(tree)
 
 
 # Between a keyword and its value: the rest of the identifier, an optional
@@ -392,8 +452,125 @@ def keyword_anchor_types():
 _KW_GAP = re.compile(r"[\w.\-]*['\"]?\s*(?:=>|:=|=|:)\s*['\"]?")
 KW_WINDOW = 80
 
+# Words that name no provider. Some rules' keywords are only these (Nosey
+# Parker's Facebook rule fires after `key` or `secret`), and some providers'
+# keywords are substrings of ordinary words (`box` in `sandbox`, `line` in
+# `pipeline`), so a keyword match alone does not say whose credential it is.
+_GENERIC_WORDS = frozenset(
+    "key keys token tokens secret secrets api app application client consumer "
+    "customer session access auth password pass user id private public bearer "
+    "bootstrap value config".split())
+_IDENT_CHARS = re.compile(r"[A-Za-z0-9_.\-]")
+_CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 
-def keyword_occurrences(line, anchors, taken=()):
+
+def _identifier_at(line, start, end=None):
+    """The identifier at the first identifier character of line[start:end]."""
+    end = len(line) if end is None else end
+    while start < end and not _IDENT_CHARS.match(line[start]):
+        start += 1
+    i = start
+    while i > 0 and _IDENT_CHARS.match(line[i - 1]):
+        i -= 1
+    j = start
+    while j < len(line) and _IDENT_CHARS.match(line[j]):
+        j += 1
+    return line[i:j]
+
+
+def names_provider(identifier, provider, needs):
+    """Whether the identifier holding a keyword names the provider: some run
+    of its word components (split at _ . - and camelCase), joined, is the
+    provider label, starts with it, or is a prefix of it of three or more
+    letters (SUMO_ for sumologic), or equals one of the rule's own
+    non-generic keywords (JIRA_ for atlassian). Components, not substrings,
+    so SANDBOX_TOKEN does not name box and PIPELINE_ does not name line."""
+    if provider.lower() in _GENERIC_WORDS:
+        return False
+    parts = [c.lower() for c in re.split(r"[_.\-]+", _CAMEL.sub("_", identifier)) if c]
+    prov = re.sub(r"[^a-z0-9]", "", provider.lower())
+    own = {n.strip("_-. ") for n in (needs or ())}
+    own = {n for n in own if len(n) >= 4 and n not in _GENERIC_WORDS}
+    for i in range(len(parts)):
+        run = ""
+        for j in range(i, len(parts)):
+            run += parts[j]
+            if (run == prov or run.startswith(prov) and len(prov) >= 3
+                    or prov.startswith(run) and len(run) >= 3 and run not in _GENERIC_WORDS
+                    or run in own):
+                return True
+    return False
+
+
+def trie_regex(words):
+    """A regular expression matching exactly the given literals, written as a
+    trie (shared prefixes factored out), which Python's engine searches far
+    faster than a flat alternation of hundreds of literals."""
+    trie = {}
+    for w in words:
+        node = trie
+        for ch in w:
+            node = node.setdefault(ch, {})
+        node[""] = {}
+
+    def emit(node):
+        end = "" in node
+        alts = [re.escape(ch) + emit(sub) for ch, sub in sorted(node.items()) if ch]
+        if not alts:
+            return ""
+        body = alts[0] if len(alts) == 1 else "(?:" + "|".join(alts) + ")"
+        return f"(?:{body})?" if end else body
+
+    return emit(trie)
+
+
+class KeywordIndex:
+    """Which keyword anchors could match a line, from one scan of it for all
+    their required literals (required_literals). A lookahead finds a literal
+    at every position; where two start at one position the alternation
+    reports the longer, so every literal that is a prefix of a found one is
+    added. Anchors without required literals are always candidates. The
+    result is the anchors, in their original order, whose literal test
+    passes: the same set the per-anchor test gives, found once per line."""
+
+    def __init__(self, anchors):
+        self.anchors = anchors
+        self.always = [i for i, a in enumerate(anchors) if not a.get("kw_needs")]
+        self.by_lit = defaultdict(list)
+        for i, a in enumerate(anchors):
+            for n in a.get("kw_needs") or ():
+                self.by_lit[n].append(i)
+        lits = sorted(self.by_lit, key=len, reverse=True)
+        self.prefixes = {n: [m for m in lits if m != n and n.startswith(m)] for n in lits}
+        self.rx = re.compile("(?=(" + "|".join(map(re.escape, lits)) + "))") if lits else None
+        self.always_rx = [anchors[i]["kw"] for i in self.always]
+        self.gate = re.compile(trie_regex(lits)) if lits else None
+
+    def candidates(self, line):
+        low = line.lower()
+        present = set()
+        if self.rx is not None:
+            for m in self.rx.finditer(low):
+                lit = m.group(1)
+                if lit not in present:
+                    present.add(lit)
+                    present.update(self.prefixes[lit])
+        idx = set(self.always)
+        for lit in present:
+            idx.update(self.by_lit[lit])
+        return [self.anchors[i] for i in sorted(idx)]
+
+    def may_match(self, line):
+        """Whether any anchor's keyword pattern matches the line: the
+        alternation of all of them matches exactly where one does, and one
+        with required literals can match only on a line holding one of them,
+        so only the candidates' own patterns are run."""
+        if self.gate is not None and self.gate.search(line.lower()):
+            return any(a["kw"].search(line) for a in self.candidates(line))
+        return any(rx.search(line) for rx in self.always_rx)
+
+
+def keyword_occurrences(line, anchors, taken=(), index=None):
     """Values that follow a provider keyword on the line, as
     [(start, value, type ids, providers, identifier)], and a Counter of the
     reasons a candidate was not kept. A candidate is the first match of the
@@ -403,6 +580,12 @@ def keyword_occurrences(line, anchors, taken=()):
     taken by a prefix occurrence are skipped."""
     skipped = Counter()
     found = {}
+    if index is not None:
+        anchors = index.candidates(line)
+    else:
+        low = line.lower()
+        anchors = [a for a in anchors
+                   if not a.get("kw_needs") or any(n in low for n in a["kw_needs"])]
     for a in anchors:
         for km in a["kw"].finditer(line):
             if not km.group(0):
@@ -418,6 +601,10 @@ def keyword_occurrences(line, anchors, taken=()):
                 skipped["keyword_gap_not_an_assignment"] += 1
                 continue
             if s in taken:
+                continue
+            if not names_provider(_identifier_at(line, km.start(), km.end()), a["provider"],
+                                  a.get("kw_needs")):
+                skipped["identifier_does_not_name_provider"] += 1
                 continue
             if e < len(line) and line[e].isascii() and line[e].isalnum():
                 skipped["followed_by_alnum"] += 1
@@ -448,7 +635,7 @@ def stage_extract():
     prefix_re = re.compile("|".join(re.escape(p) for p in sorted(by_prefix, key=len, reverse=True)))
     provider_of = {a["id"]: a["provider"] for a in anchors}
     kw_anchors = keyword_anchor_types()
-    kw_any = re.compile("|".join(f"(?:{a['kw_src']})" for a in kw_anchors), re.I | re.ASCII)
+    kw_index = KeywordIndex(kw_anchors)
     status = json.load(open(_p("fetch_status.json")))["per_blob"]
     recs = [json.loads(line) for line in open(_p("manifest.jsonl"))]
     occ, values = [], {}
@@ -475,7 +662,7 @@ def stage_extract():
         for ln, line in enumerate(text.split("\n"), 1):
             line = line[:-1] if line.endswith("\r") else line
             has_prefix = prefix_re.search(line)
-            has_kw = kw_any.search(line)
+            has_kw = kw_index.may_match(line)
             if not (has_prefix or has_kw):
                 continue
             if len(line) > MAX_LINE:
@@ -487,7 +674,8 @@ def stage_extract():
                 skipped.update(why)
                 kept += [(s_, v_, t_, p_, None) for s_, v_, t_, p_ in kp]
             if has_kw:
-                kk, why = keyword_occurrences(line, kw_anchors, taken={k[0] for k in kept})
+                kk, why = keyword_occurrences(line, kw_anchors, taken={k[0] for k in kept},
+                                              index=kw_index)
                 skipped.update({f"keyword:{k}": n for k, n in why.items()})
                 kept += kk
             for s, v, tids, prov, kw_ident in kept:

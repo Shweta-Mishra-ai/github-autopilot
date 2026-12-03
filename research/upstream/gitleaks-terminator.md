@@ -55,39 +55,78 @@ would be flagged as a Hugging Face token by secret scanning (GitHub's push
 protection rejected this draft for that reason). `reproduce_matrix.py` in
 the replication package writes every case with seeded values.
 
+## In real code
+
+This is not only a property of test strings. We collected 16,094 literals
+of provider formats (Google, GitHub, Stripe, Grafana, …) from public code
+(GitHub code search, each file pinned by commit; values never stored or
+used) and scanned each one twice with 8.30.1: as `cfg_value = "<value>"`,
+and in the line where it was written.
+
+- Gitleaks reports 7,214 of them in the first form. In the line where they
+  were written it misses **748 (10.4%)**; outside test and documentation
+  paths, 358 of 4,787.
+- Replacing **only the character after the value** with a space makes
+  Gitleaks report every one of the 748: the following character is the
+  cause. Most often it is `&` (232), a backslash (159), `)` (121), `%` (87).
+- The largest group outside test code is Google API keys in URLs: 181
+  missed, 153 of them followed by `&` (`…?key=AIza…&callback=…`), 176 of
+  them outside test and documentation paths.
+- For comparison, 8.21.2 missed 282 real AWS keys; 8.30.1, whose AWS rule
+  ends in `\b` instead of the group, misses 2.
+
 ## Scale
 
-On 8.21.2 we generated 40 values per rule from each rule's own secret
-pattern and embedded each value in a battery of source contexts (quoted,
-unquoted, YAML, JSON, `.env`, URL query, call argument, list, …). Of the 183
-rules analysed, 135 lose more than half the values in some context: 134 of
-them when the secret is followed by `)`, 95 of those also when it is
-followed by `,`; the remaining one is the Hugging Face organisation-token
-rule, which loses values followed by a newline. With the same change applied
-to the 8.21.2 table (in that release's form of the group), no provider rule
-loses more than half the values in any context.
+We generated values for 1,238 credential types from five scanners' rule
+tables (20 per type) and embedded each in a battery of source contexts
+(quoted, unquoted, YAML, JSON, `.env`, URL query, call argument, list, …).
+Of the 440 types 8.30.1 detects under a rule for the same provider, a
+trailing `)` defeats every value for **315**, `&` in a query string for 316,
+and a trailing `, …` for 200 (8.21.2: 302 of 427 for `)`). A full-table run
+on 8.21.2, 40 values per rule from each rule's own pattern, finds every one
+of the 133 analysed rules that end in the group fragile, and 48 of the 50
+that do not end in it robust.
 Method and data: <!-- link to the paper / replication package -->.
 
 ## Suggested change
 
-Add the missing delimiters to the class, on every rule that ends in the
-group except `generic-api-key`:
+Either of two edits, on every rule that ends in the group except
+`generic-api-key` (150 rules in 8.30.1). Both only add accepted
+characters, so no existing match is lost; the secret is still the first
+capture group and the terminator is still consumed, as now.
+
+**A. Add the missing delimiters** (minimal):
 
 ```diff
 -([a-z0-9]{32})(?:[\x60'"\s;]|\\[nr]|$)
 +([a-z0-9]{32})(?:[\x60'"\s;,)\]}>&<\\]|\\[nr]|$)
 ```
 
-The change only adds accepted characters, so no existing match is lost; the
-secret is still the first capture group and the terminator is still
-consumed, as now. A script that applies it to the whole table is in the
-replication package (`repair/repair_gitleaks.py --release 8.30`).
+**B. End the secret where its alphabet ends**: replace the class with the
+complement of the characters the secret can contain, keeping everything the
+current group accepts, e.g. for `gcp-api-key`:
+
+```diff
+-\b(AIza[\w-]{35})(?:[\x60'"\s;]|\\[nr]|$)
++\b(AIza[\w-]{35})(?:[^\-0-9A-Z_a-z]|\\[nr]|$)
+```
+
+On the real values above, A recovers 647 of the 748 misses and B 722; what
+B leaves (26) are values followed by `_`, `-` or `.`, characters of the
+secret's own alphabet, where a rule cannot know the secret has ended.
+`repair/repair_gitleaks.py --release 8.30` (A) and `--release-r2 8.30` (B)
+in the replication package apply them to the whole table.
+
+`azure-ad-client-secret` has a terminator of its own,
+`(?:$|[\\'"\x60\s<),])`, which accepts `)` and `,` but not `&`; neither
+edit touches it.
 
 ## False-positive check
 
-Gitleaks 8.30.1 with the original and the changed table over the same
-38,309 files (9,870,820 lines) of 31 open-source projects in nine languages:
-1,057 findings each, **0 added, 0 removed**.
+Gitleaks 8.30.1 with the original table and with each changed table over
+the same 38,309 files (9,870,820 lines) of 31 open-source projects in nine
+languages: 1,057 findings each, **0 added, 0 removed**. On the 16,094 real
+values, neither change loses a detection the original makes.
 
 ## Notes
 

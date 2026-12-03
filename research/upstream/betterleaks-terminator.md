@@ -4,7 +4,7 @@
 
 ## Summary
 
-336 of the 463 rules in `config/betterleaks.toml` at v1.9.0 (static count)
+339 of the 466 rules in `config/betterleaks.toml` at v1.10.1 (static count)
 end in the terminator group
 
 ```
@@ -16,9 +16,9 @@ when followed by an (optionally escaped) quote or backtick, whitespace,
 `;`, an escaped `\n`/`\r` or the end of input, so a credential passed as a
 call argument, followed by a comma, or followed by `&` in a query string is
 not reported. Kingfisher imports this table, and shows the same behaviour
-(2.11.1 and 2.14.0 tested).
+(2.11.1 and 2.20.0 tested).
 
-## Reproduction (betterleaks 1.9.0, default config)
+## Reproduction (betterleaks 1.10.1, default config)
 
 ```
 $ cat a.txt
@@ -34,7 +34,7 @@ login(hf_<34 letters>)
 $ betterleaks dir . --report-format json --report-path r.json
 ```
 
-| file | 1.9.0 | 1.9.0 with the change below |
+| file | 1.10.1 | 1.10.1 with the change below |
 |---|---|---|
 | a.txt (quoted) | found | found |
 | b.txt (`)`) | **missed** | found |
@@ -52,7 +52,7 @@ identical results here.
 
 ## Suggested change
 
-On every rule ending in the group except the `generic-*` rules (335 rules):
+On every rule ending in the group except the `generic-*` rules (338 rules in 1.10.1):
 
 ```diff
 -([a-z0-9]{32})(?:\\?['"\x60]|[\s;]|\\[nr]|$)
@@ -63,11 +63,28 @@ It only adds accepted characters, so no existing match is lost.
 `repair/repair_gitleaks.py --release betterleaks-1.9` in the replication
 package applies it to the table.
 
+## In real code
+
+We collected 16,094 literals of provider formats from public code (GitHub
+code search, each file pinned by commit; values never stored or used) and
+scanned each with 1.10.1 twice: as `cfg_value = "<value>"`, and in the line
+where it was written. Betterleaks reports 10,062 in the first form and
+misses **692 (6.9%)** of those where they were written (298 of 5,742 outside
+test and documentation paths). Replacing only the character after the value
+with a space restores 690 of the 692. The commonest characters are `&`
+(236), `)` (123), `%` (87), `.` (44), `,` (36).
+
+With the change above, 156 remain; with a group that ends the secret where
+its own alphabet ends (`repair/repair_gitleaks.py --release-r2
+betterleaks-1.9`, which keeps everything the current group accepts), 66
+remain, nearly all after a character of the secret's own alphabet.
+
 ## False-positive check
 
-betterleaks 1.9.0 with the original and the changed table over 38,309
-files (9,870,820 lines) of 31 open-source projects in nine languages: 1,358
-findings each, **0 added, 0 removed**.
+betterleaks 1.10.1 with the original table, with the change above and with
+the alphabet variant, over 38,309 files (9,870,820 lines) of 31 open-source
+projects in nine languages: 1,358 findings each, **0 added, 0 removed**. On
+the 16,094 real values, neither change loses a detection the original makes.
 
 ## Notes
 

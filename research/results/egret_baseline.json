@@ -1,0 +1,826 @@
+{
+ "design": "bench_egret_baseline.py \u2014 can a regular-expression test generator find the",
+ "egret": "davisjam/egret d3dd50c12290943fd74dc06214bd12011add5e6e",
+ "rules_ending_in_group": 150,
+ "egret_failed": [
+  "adobe-client-secret",
+  "alibaba-access-key-id",
+  "atlassian-api-token",
+  "authress-service-client-access-key",
+  "cisco-meraki-api-key",
+  "etsy-access-token",
+  "facebook-page-access-token",
+  "gocardless-api-token",
+  "intra42-client-secret",
+  "okta-access-token",
+  "planetscale-api-token",
+  "planetscale-password",
+  "postman-api-token",
+  "sendgrid-api-token",
+  "sendinblue-api-token",
+  "sumologic-access-id",
+  "sumologic-access-token",
+  "telegram-bot-api-token"
+ ],
+ "rules_analysed": 132,
+ "strings_generated": 6565,
+ "labels_agreeing_with_python_re": 6475,
+ "rules_with_an_input_exposing_a_rejected_delimiter": 0,
+ "rules_with_an_input_exposing_paren_comma_or_amp": 0,
+ "label_of_every_such_input": "non-match (the rule's own language)",
+ "rules_flagged_by_egret_oracle": 0,
+ "per_rule": {
+  "adafruit-api-key": {
+   "matches": 54,
+   "non_matches": 8,
+   "labels_agreeing": 61,
+   "exposing_non_matches_by_char": {}
+  },
+  "adobe-client-id": {
+   "matches": 52,
+   "non_matches": 9,
+   "labels_agreeing": 60,
+   "exposing_non_matches_by_char": {}
+  },
+  "airtable-api-key": {
+   "matches": 52,
+   "non_matches": 8,
+   "labels_agreeing": 59,
+   "exposing_non_matches_by_char": {}
+  },
+  "algolia-api-key": {
+   "matches": 52,
+   "non_matches": 8,
+   "labels_agreeing": 59,
+   "exposing_non_matches_by_char": {}
+  },
+  "alibaba-secret-key": {
+   "matches": 52,
+   "non_matches": 8,
+   "labels_agreeing": 59,
+   "exposing_non_matches_by_char": {}
+  },
+  "anthropic-admin-api-key": {
+   "matches": 12,
+   "non_matches": 3,
+   "labels_agreeing": 15,
+   "exposing_non_matches_by_char": {}
+  },
+  "anthropic-api-key": {
+   "matches": 12,
+   "non_matches": 3,
+   "labels_agreeing": 15,
+   "exposing_non_matches_by_char": {}
+  },
+  "asana-client-id": {
+   "matches": 51,
+   "non_matches": 8,
+   "labels_agreeing": 58,
+   "exposing_non_matches_by_char": {}
+  },
+  "asana-client-secret": {
+   "matches": 52,
+   "non_matches": 8,
+   "labels_agreeing": 59,
+   "exposing_non_matches_by_char": {}
+  },
+  "aws-amazon-bedrock-api-key-long-lived": {
+   "matches": 17,
+   "non_matches": 4,
+   "labels_agreeing": 21,
+   "exposing_non_matches_by_char": {}
+  },
+  "beamer-api-token": {
+   "matches": 55,
+   "non_matches": 8,
+   "labels_agreeing": 62,
+   "exposing_non_matches_by_char": {}
+  },
+  "bitbucket-client-id": {
+   "matches": 52,
+   "non_matches": 8,
+   "labels_agreeing": 59,
+   "exposing_non_matches_by_char": {}
+  },
+  "bitbucket-client-secret": {
+   "matches": 56,
+   "non_matches": 7,
+   "labels_agreeing": 62,
+   "exposing_non_matches_by_char": {}
+  },
+  "bittrex-access-key": {
+   "matches": 52,
+   "non_matches": 8,
+   "labels_agreeing": 59,
+   "exposing_non_matches_by_char": {}
+  },
+  "bittrex-secret-key": {
+   "matches": 52,
+   "non_matches": 8,
+   "labels_agreeing": 59,
+   "exposing_non_matches_by_char": {}
+  },
+  "cloudflare-api-key": {
+   "matches": 54,
+   "non_matches": 8,
+   "labels_agreeing": 61,
+   "exposing_non_matches_by_char": {}
+  },
+  "cloudflare-global-api-key": {
+   "matches": 52,
+   "non_matches": 9,
+   "labels_agreeing": 60,
+   "exposing_non_matches_by_char": {}
+  },
+  "cloudflare-origin-ca-key": {
+   "matches": 10,
+   "non_matches": 7,
+   "labels_agreeing": 17,
+   "exposing_non_matches_by_char": {}
+  },
+  "codecov-access-token": {
+   "matches": 52,
+   "non_matches": 8,
+   "labels_agreeing": 59,
+   "exposing_non_matches_by_char": {}
+  },
+  "cohere-api-token": {
+   "matches": 0,
+   "non_matches": 47,
+   "labels_agreeing": 47,
+   "exposing_non_matches_by_char": {}
+  },
+  "coinbase-access-token": {
+   "matches": 54,
+   "non_matches": 8,
+   "labels_agreeing": 61,
+   "exposing_non_matches_by_char": {}
+  },
+  "confluent-access-token": {
+   "matches": 52,
+   "non_matches": 8,
+   "labels_agreeing": 59,
+   "exposing_non_matches_by_char": {}
+  },
+  "confluent-secret-key": {
+   "matches": 52,
+   "non_matches": 8,
+   "labels_agreeing": 59,
+   "exposing_non_matches_by_char": {}
+  },
+  "contentful-delivery-api-token": {
+   "matches": 56,
+   "non_matches": 7,
+   "labels_agreeing": 62,
+   "exposing_non_matches_by_char": {}
+  },
+  "databricks-api-token": {
+   "matches": 12,
+   "non_matches": 5,
+   "labels_agreeing": 17,
+   "exposing_non_matches_by_char": {}
+  },
+  "datadog-access-token": {
+   "matches": 52,
+   "non_matches": 8,
+   "labels_agreeing": 59,
+   "exposing_non_matches_by_char": {}
+  },
+  "defined-networking-api-token": {
+   "matches": 59,
+   "non_matches": 8,
+   "labels_agreeing": 66,
+   "exposing_non_matches_by_char": {}
+  },
+  "digitalocean-access-token": {
+   "matches": 9,
+   "non_matches": 4,
+   "labels_agreeing": 13,
+   "exposing_non_matches_by_char": {}
+  },
+  "digitalocean-pat": {
+   "matches": 9,
+   "non_matches": 4,
+   "labels_agreeing": 13,
+   "exposing_non_matches_by_char": {}
+  },
+  "digitalocean-refresh-token": {
+   "matches": 9,
+   "non_matches": 4,
+   "labels_agreeing": 13,
+   "exposing_non_matches_by_char": {}
+  },
+  "discord-api-token": {
+   "matches": 52,
+   "non_matches": 9,
+   "labels_agreeing": 60,
+   "exposing_non_matches_by_char": {}
+  },
+  "discord-client-id": {
+   "matches": 51,
+   "non_matches": 8,
+   "labels_agreeing": 58,
+   "exposing_non_matches_by_char": {}
+  },
+  "discord-client-secret": {
+   "matches": 56,
+   "non_matches": 7,
+   "labels_agreeing": 62,
+   "exposing_non_matches_by_char": {}
+  },
+  "droneci-access-token": {
+   "matches": 52,
+   "non_matches": 8,
+   "labels_agreeing": 59,
+   "exposing_non_matches_by_char": {}
+  },
+  "dropbox-api-token": {
+   "matches": 52,
+   "non_matches": 8,
+   "labels_agreeing": 59,
+   "exposing_non_matches_by_char": {}
+  },
+  "dropbox-long-lived-api-token": {
+   "matches": 56,
+   "non_matches": 10,
+   "labels_agreeing": 65,
+   "exposing_non_matches_by_char": {}
+  },
+  "dropbox-short-lived-api-token": {
+   "matches": 55,
+   "non_matches": 8,
+   "labels_agreeing": 62,
+   "exposing_non_matches_by_char": {}
+  },
+  "facebook-access-token": {
+   "matches": 14,
+   "non_matches": 5,
+   "labels_agreeing": 19,
+   "exposing_non_matches_by_char": {}
+  },
+  "facebook-secret": {
+   "matches": 52,
+   "non_matches": 9,
+   "labels_agreeing": 60,
+   "exposing_non_matches_by_char": {}
+  },
+  "fastly-api-token": {
+   "matches": 56,
+   "non_matches": 7,
+   "labels_agreeing": 62,
+   "exposing_non_matches_by_char": {}
+  },
+  "finicity-api-token": {
+   "matches": 52,
+   "non_matches": 9,
+   "labels_agreeing": 60,
+   "exposing_non_matches_by_char": {}
+  },
+  "finicity-client-secret": {
+   "matches": 52,
+   "non_matches": 8,
+   "labels_agreeing": 59,
+   "exposing_non_matches_by_char": {}
+  },
+  "finnhub-access-token": {
+   "matches": 52,
+   "non_matches": 8,
+   "labels_agreeing": 59,
+   "exposing_non_matches_by_char": {}
+  },
+  "flickr-access-token": {
+   "matches": 52,
+   "non_matches": 8,
+   "labels_agreeing": 59,
+   "exposing_non_matches_by_char": {}
+  },
+  "flyio-access-token": {
+   "matches": 27,
+   "non_matches": 8,
+   "labels_agreeing": 35,
+   "exposing_non_matches_by_char": {}
+  },
+  "freshbooks-access-token": {
+   "matches": 52,
+   "non_matches": 8,
+   "labels_agreeing": 59,
+   "exposing_non_matches_by_char": {}
+  },
+  "gcp-api-key": {
+   "matches": 12,
+   "non_matches": 3,
+   "labels_agreeing": 15,
+   "exposing_non_matches_by_char": {}
+  },
+  "gitter-access-token": {
+   "matches": 54,
+   "non_matches": 8,
+   "labels_agreeing": 61,
+   "exposing_non_matches_by_char": {}
+  },
+  "grafana-api-key": {
+   "matches": 15,
+   "non_matches": 4,
+   "labels_agreeing": 19,
+   "exposing_non_matches_by_char": {}
+  },
+  "grafana-cloud-api-token": {
+   "matches": 17,
+   "non_matches": 4,
+   "labels_agreeing": 21,
+   "exposing_non_matches_by_char": {}
+  },
+  "grafana-service-account-token": {
+   "matches": 12,
+   "non_matches": 7,
+   "labels_agreeing": 19,
+   "exposing_non_matches_by_char": {}
+  },
+  "hashicorp-tf-password": {
+   "matches": 58,
+   "non_matches": 8,
+   "labels_agreeing": 65,
+   "exposing_non_matches_by_char": {}
+  },
+  "heroku-api-key": {
+   "matches": 56,
+   "non_matches": 21,
+   "labels_agreeing": 76,
+   "exposing_non_matches_by_char": {}
+  },
+  "heroku-api-key-v2": {
+   "matches": 12,
+   "non_matches": 3,
+   "labels_agreeing": 15,
+   "exposing_non_matches_by_char": {}
+  },
+  "hubspot-api-key": {
+   "matches": 56,
+   "non_matches": 21,
+   "labels_agreeing": 76,
+   "exposing_non_matches_by_char": {}
+  },
+  "huggingface-access-token": {
+   "matches": 0,
+   "non_matches": 9,
+   "labels_agreeing": 9,
+   "exposing_non_matches_by_char": {}
+  },
+  "huggingface-organization-api-token": {
+   "matches": 0,
+   "non_matches": 9,
+   "labels_agreeing": 9,
+   "exposing_non_matches_by_char": {}
+  },
+  "infracost-api-token": {
+   "matches": 10,
+   "non_matches": 3,
+   "labels_agreeing": 13,
+   "exposing_non_matches_by_char": {}
+  },
+  "intercom-api-key": {
+   "matches": 56,
+   "non_matches": 7,
+   "labels_agreeing": 62,
+   "exposing_non_matches_by_char": {}
+  },
+  "jfrog-api-key": {
+   "matches": 58,
+   "non_matches": 8,
+   "labels_agreeing": 65,
+   "exposing_non_matches_by_char": {}
+  },
+  "jfrog-identity-token": {
+   "matches": 58,
+   "non_matches": 8,
+   "labels_agreeing": 65,
+   "exposing_non_matches_by_char": {}
+  },
+  "jwt": {
+   "matches": 27,
+   "non_matches": 6,
+   "labels_agreeing": 33,
+   "exposing_non_matches_by_char": {}
+  },
+  "kraken-access-token": {
+   "matches": 60,
+   "non_matches": 6,
+   "labels_agreeing": 65,
+   "exposing_non_matches_by_char": {}
+  },
+  "kucoin-access-token": {
+   "matches": 52,
+   "non_matches": 9,
+   "labels_agreeing": 60,
+   "exposing_non_matches_by_char": {}
+  },
+  "kucoin-secret-key": {
+   "matches": 56,
+   "non_matches": 21,
+   "labels_agreeing": 76,
+   "exposing_non_matches_by_char": {}
+  },
+  "launchdarkly-access-token": {
+   "matches": 56,
+   "non_matches": 7,
+   "labels_agreeing": 62,
+   "exposing_non_matches_by_char": {}
+  },
+  "linear-client-secret": {
+   "matches": 52,
+   "non_matches": 9,
+   "labels_agreeing": 60,
+   "exposing_non_matches_by_char": {}
+  },
+  "linkedin-client-id": {
+   "matches": 54,
+   "non_matches": 9,
+   "labels_agreeing": 62,
+   "exposing_non_matches_by_char": {}
+  },
+  "linkedin-client-secret": {
+   "matches": 54,
+   "non_matches": 9,
+   "labels_agreeing": 62,
+   "exposing_non_matches_by_char": {}
+  },
+  "lob-api-key": {
+   "matches": 54,
+   "non_matches": 9,
+   "labels_agreeing": 62,
+   "exposing_non_matches_by_char": {}
+  },
+  "lob-pub-api-key": {
+   "matches": 54,
+   "non_matches": 9,
+   "labels_agreeing": 62,
+   "exposing_non_matches_by_char": {}
+  },
+  "looker-client-id": {
+   "matches": 52,
+   "non_matches": 8,
+   "labels_agreeing": 59,
+   "exposing_non_matches_by_char": {}
+  },
+  "looker-client-secret": {
+   "matches": 52,
+   "non_matches": 8,
+   "labels_agreeing": 59,
+   "exposing_non_matches_by_char": {}
+  },
+  "mailchimp-api-key": {
+   "matches": 70,
+   "non_matches": 9,
+   "labels_agreeing": 78,
+   "exposing_non_matches_by_char": {}
+  },
+  "mailgun-private-api-token": {
+   "matches": 52,
+   "non_matches": 9,
+   "labels_agreeing": 60,
+   "exposing_non_matches_by_char": {}
+  },
+  "mailgun-pub-key": {
+   "matches": 52,
+   "non_matches": 9,
+   "labels_agreeing": 60,
+   "exposing_non_matches_by_char": {}
+  },
+  "mailgun-signing-key": {
+   "matches": 54,
+   "non_matches": 15,
+   "labels_agreeing": 68,
+   "exposing_non_matches_by_char": {}
+  },
+  "mapbox-api-token": {
+   "matches": 53,
+   "non_matches": 10,
+   "labels_agreeing": 62,
+   "exposing_non_matches_by_char": {}
+  },
+  "mattermost-access-token": {
+   "matches": 52,
+   "non_matches": 8,
+   "labels_agreeing": 59,
+   "exposing_non_matches_by_char": {}
+  },
+  "maxmind-license-key": {
+   "matches": 12,
+   "non_matches": 5,
+   "labels_agreeing": 17,
+   "exposing_non_matches_by_char": {}
+  },
+  "messagebird-api-token": {
+   "matches": 54,
+   "non_matches": 9,
+   "labels_agreeing": 62,
+   "exposing_non_matches_by_char": {}
+  },
+  "messagebird-client-id": {
+   "matches": 58,
+   "non_matches": 22,
+   "labels_agreeing": 79,
+   "exposing_non_matches_by_char": {}
+  },
+  "netlify-access-token": {
+   "matches": 58,
+   "non_matches": 6,
+   "labels_agreeing": 63,
+   "exposing_non_matches_by_char": {}
+  },
+  "new-relic-browser-api-token": {
+   "matches": 56,
+   "non_matches": 9,
+   "labels_agreeing": 64,
+   "exposing_non_matches_by_char": {}
+  },
+  "new-relic-insert-key": {
+   "matches": 57,
+   "non_matches": 8,
+   "labels_agreeing": 64,
+   "exposing_non_matches_by_char": {}
+  },
+  "new-relic-user-api-id": {
+   "matches": 56,
+   "non_matches": 8,
+   "labels_agreeing": 63,
+   "exposing_non_matches_by_char": {}
+  },
+  "new-relic-user-api-key": {
+   "matches": 56,
+   "non_matches": 8,
+   "labels_agreeing": 63,
+   "exposing_non_matches_by_char": {}
+  },
+  "notion-api-token": {
+   "matches": 12,
+   "non_matches": 3,
+   "labels_agreeing": 15,
+   "exposing_non_matches_by_char": {}
+  },
+  "npm-access-token": {
+   "matches": 9,
+   "non_matches": 3,
+   "labels_agreeing": 12,
+   "exposing_non_matches_by_char": {}
+  },
+  "nytimes-access-token": {
+   "matches": 60,
+   "non_matches": 7,
+   "labels_agreeing": 66,
+   "exposing_non_matches_by_char": {}
+  },
+  "octopus-deploy-api-key": {
+   "matches": 9,
+   "non_matches": 3,
+   "labels_agreeing": 12,
+   "exposing_non_matches_by_char": {}
+  },
+  "openai-api-key": {
+   "matches": 5,
+   "non_matches": 41,
+   "labels_agreeing": 46,
+   "exposing_non_matches_by_char": {}
+  },
+  "plaid-api-token": {
+   "matches": 60,
+   "non_matches": 21,
+   "labels_agreeing": 80,
+   "exposing_non_matches_by_char": {}
+  },
+  "plaid-client-id": {
+   "matches": 52,
+   "non_matches": 8,
+   "labels_agreeing": 59,
+   "exposing_non_matches_by_char": {}
+  },
+  "plaid-secret-key": {
+   "matches": 52,
+   "non_matches": 8,
+   "labels_agreeing": 59,
+   "exposing_non_matches_by_char": {}
+  },
+  "planetscale-oauth-token": {
+   "matches": 15,
+   "non_matches": 3,
+   "labels_agreeing": 18,
+   "exposing_non_matches_by_char": {}
+  },
+  "prefect-api-token": {
+   "matches": 10,
+   "non_matches": 3,
+   "labels_agreeing": 13,
+   "exposing_non_matches_by_char": {}
+  },
+  "privateai-api-token": {
+   "matches": 0,
+   "non_matches": 46,
+   "labels_agreeing": 46,
+   "exposing_non_matches_by_char": {}
+  },
+  "pulumi-api-token": {
+   "matches": 9,
+   "non_matches": 4,
+   "labels_agreeing": 13,
+   "exposing_non_matches_by_char": {}
+  },
+  "rapidapi-access-token": {
+   "matches": 54,
+   "non_matches": 8,
+   "labels_agreeing": 61,
+   "exposing_non_matches_by_char": {}
+  },
+  "readme-api-token": {
+   "matches": 9,
+   "non_matches": 3,
+   "labels_agreeing": 12,
+   "exposing_non_matches_by_char": {}
+  },
+  "rubygems-api-token": {
+   "matches": 9,
+   "non_matches": 4,
+   "labels_agreeing": 13,
+   "exposing_non_matches_by_char": {}
+  },
+  "scalingo-api-token": {
+   "matches": 12,
+   "non_matches": 3,
+   "labels_agreeing": 15,
+   "exposing_non_matches_by_char": {}
+  },
+  "sendbird-access-id": {
+   "matches": 56,
+   "non_matches": 21,
+   "labels_agreeing": 76,
+   "exposing_non_matches_by_char": {}
+  },
+  "sendbird-access-token": {
+   "matches": 52,
+   "non_matches": 9,
+   "labels_agreeing": 60,
+   "exposing_non_matches_by_char": {}
+  },
+  "sentry-access-token": {
+   "matches": 52,
+   "non_matches": 9,
+   "labels_agreeing": 60,
+   "exposing_non_matches_by_char": {}
+  },
+  "sentry-user-token": {
+   "matches": 9,
+   "non_matches": 4,
+   "labels_agreeing": 13,
+   "exposing_non_matches_by_char": {}
+  },
+  "settlemint-application-access-token": {
+   "matches": 10,
+   "non_matches": 3,
+   "labels_agreeing": 13,
+   "exposing_non_matches_by_char": {}
+  },
+  "settlemint-personal-access-token": {
+   "matches": 10,
+   "non_matches": 3,
+   "labels_agreeing": 13,
+   "exposing_non_matches_by_char": {}
+  },
+  "settlemint-service-access-token": {
+   "matches": 10,
+   "non_matches": 3,
+   "labels_agreeing": 13,
+   "exposing_non_matches_by_char": {}
+  },
+  "shippo-api-token": {
+   "matches": 11,
+   "non_matches": 5,
+   "labels_agreeing": 16,
+   "exposing_non_matches_by_char": {}
+  },
+  "sidekiq-secret": {
+   "matches": 55,
+   "non_matches": 12,
+   "labels_agreeing": 66,
+   "exposing_non_matches_by_char": {}
+  },
+  "snyk-api-token": {
+   "matches": 66,
+   "non_matches": 24,
+   "labels_agreeing": 89,
+   "exposing_non_matches_by_char": {}
+  },
+  "sonar-api-token": {
+   "matches": 63,
+   "non_matches": 10,
+   "labels_agreeing": 72,
+   "exposing_non_matches_by_char": {}
+  },
+  "sourcegraph-access-token": {
+   "matches": 19,
+   "non_matches": 17,
+   "labels_agreeing": 36,
+   "exposing_non_matches_by_char": {}
+  },
+  "square-access-token": {
+   "matches": 14,
+   "non_matches": 3,
+   "labels_agreeing": 17,
+   "exposing_non_matches_by_char": {}
+  },
+  "squarespace-access-token": {
+   "matches": 56,
+   "non_matches": 21,
+   "labels_agreeing": 76,
+   "exposing_non_matches_by_char": {}
+  },
+  "stripe-access-token": {
+   "matches": 14,
+   "non_matches": 3,
+   "labels_agreeing": 17,
+   "exposing_non_matches_by_char": {}
+  },
+  "travisci-access-token": {
+   "matches": 52,
+   "non_matches": 8,
+   "labels_agreeing": 59,
+   "exposing_non_matches_by_char": {}
+  },
+  "twitch-api-token": {
+   "matches": 52,
+   "non_matches": 8,
+   "labels_agreeing": 59,
+   "exposing_non_matches_by_char": {}
+  },
+  "twitter-access-secret": {
+   "matches": 52,
+   "non_matches": 8,
+   "labels_agreeing": 59,
+   "exposing_non_matches_by_char": {}
+  },
+  "twitter-access-token": {
+   "matches": 55,
+   "non_matches": 10,
+   "labels_agreeing": 64,
+   "exposing_non_matches_by_char": {}
+  },
+  "twitter-api-key": {
+   "matches": 52,
+   "non_matches": 8,
+   "labels_agreeing": 59,
+   "exposing_non_matches_by_char": {}
+  },
+  "twitter-api-secret": {
+   "matches": 52,
+   "non_matches": 8,
+   "labels_agreeing": 59,
+   "exposing_non_matches_by_char": {}
+  },
+  "twitter-bearer-token": {
+   "matches": 56,
+   "non_matches": 9,
+   "labels_agreeing": 64,
+   "exposing_non_matches_by_char": {}
+  },
+  "typeform-api-token": {
+   "matches": 56,
+   "non_matches": 8,
+   "labels_agreeing": 63,
+   "exposing_non_matches_by_char": {}
+  },
+  "vault-batch-token": {
+   "matches": 13,
+   "non_matches": 3,
+   "labels_agreeing": 16,
+   "exposing_non_matches_by_char": {}
+  },
+  "vault-service-token": {
+   "matches": 13,
+   "non_matches": 4,
+   "labels_agreeing": 17,
+   "exposing_non_matches_by_char": {}
+  },
+  "yandex-access-token": {
+   "matches": 67,
+   "non_matches": 25,
+   "labels_agreeing": 91,
+   "exposing_non_matches_by_char": {}
+  },
+  "yandex-api-key": {
+   "matches": 56,
+   "non_matches": 8,
+   "labels_agreeing": 63,
+   "exposing_non_matches_by_char": {}
+  },
+  "yandex-aws-access-token": {
+   "matches": 55,
+   "non_matches": 8,
+   "labels_agreeing": 62,
+   "exposing_non_matches_by_char": {}
+  },
+  "zendesk-secret-key": {
+   "matches": 52,
+   "non_matches": 8,
+   "labels_agreeing": 59,
+   "exposing_non_matches_by_char": {}
+  }
+ }
+}

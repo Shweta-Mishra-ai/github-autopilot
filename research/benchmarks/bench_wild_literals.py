@@ -337,6 +337,80 @@ def line_occurrences(line, by_prefix, prefix_re, provider_of):
     return kept, skipped
 
 
+def keyword_anchor_types():
+    """The battery's keyword types: a provider keyword (the rule's own keyword
+    pattern) and the secret's pattern. Generic providers cannot be
+    label-matched and are left out, as for prefix types."""
+    per_type = json.load(open(MULTITOOL))["per_type"]
+    out = []
+    for t in all_types():
+        if not t["kw_pattern"] or t["id"] not in per_type:
+            continue
+        if per_type[t["id"]]["provider"] == "generic":
+            continue
+        try:
+            kw = re.compile(t["kw_pattern"], re.I | re.ASCII)
+            sec = re.compile(t["secret"], re.ASCII)
+        except re.error:
+            continue
+        out.append({"id": t["id"], "provider": per_type[t["id"]]["provider"],
+                    "kw": kw, "kw_src": t["kw_pattern"], "secret": sec})
+    return out
+
+
+# Between a keyword and its value: the rest of the identifier, an optional
+# closing quote, an assignment operator, an optional opening quote
+# (HEROKU_API_KEY = "<v>", "heroku_key": "<v>", heroku_token: <v>).
+_KW_GAP = re.compile(r"[\w.\-]*['\"]?\s*(?:=>|:=|=|:)\s*['\"]?")
+KW_WINDOW = 80
+
+
+def keyword_occurrences(line, anchors, taken=()):
+    """Values that follow a provider keyword on the line, as
+    [(start, value, type ids, providers, identifier)], and a Counter of the
+    reasons a candidate was not kept. A candidate is the first match of the
+    type's secret pattern after the keyword, and it counts only if the gap
+    between them is an identifier tail and an assignment (_KW_GAP), so a hash
+    elsewhere on the line is never taken for the credential. Starts already
+    taken by a prefix occurrence are skipped."""
+    skipped = Counter()
+    found = {}
+    for a in anchors:
+        for km in a["kw"].finditer(line):
+            if not km.group(0):
+                continue
+            window = line[km.end():km.end() + KW_WINDOW]
+            vm = a["secret"].search(window)
+            if not vm or not vm.group(0):
+                continue
+            s = km.end() + vm.start()
+            v = vm.group(0)
+            e = s + len(v)
+            if not _KW_GAP.fullmatch(line[km.end():s]):
+                skipped["keyword_gap_not_an_assignment"] += 1
+                continue
+            if s in taken:
+                continue
+            if e < len(line) and line[e].isascii() and line[e].isalnum():
+                skipped["followed_by_alnum"] += 1
+                continue
+            ident = re.sub(r"[^A-Za-z0-9_]", "_", km.group(0))
+            cur = found.setdefault(s, [v, [], set(), ident])
+            if len(v) > len(cur[0]):
+                cur[0] = v
+            if a["id"] not in cur[1]:
+                cur[1].append(a["id"])
+            cur[2].add(a["provider"])
+    provs = Counter(p for v, t, ps, _k in found.values() for p in ps)
+    kept = []
+    for s, (v, tids, ps, ident) in sorted(found.items()):
+        if any(provs[p] > 1 for p in ps):
+            skipped["two_literals_one_provider"] += 1
+            continue
+        kept.append((s, v, sorted(tids), sorted(ps), ident))
+    return kept, skipped
+
+
 def stage_extract():
     anchors = anchor_types()
     by_prefix = defaultdict(list)
@@ -345,6 +419,8 @@ def stage_extract():
             by_prefix[p].append(a)
     prefix_re = re.compile("|".join(re.escape(p) for p in sorted(by_prefix, key=len, reverse=True)))
     provider_of = {a["id"]: a["provider"] for a in anchors}
+    kw_anchors = keyword_anchor_types()
+    kw_any = re.compile("|".join(f"(?:{a['kw_src']})" for a in kw_anchors), re.I | re.ASCII)
     status = json.load(open(_p("fetch_status.json")))["per_blob"]
     recs = [json.loads(line) for line in open(_p("manifest.jsonl"))]
     occ, values = [], {}
@@ -370,14 +446,23 @@ def stage_extract():
             continue
         for ln, line in enumerate(text.split("\n"), 1):
             line = line[:-1] if line.endswith("\r") else line
-            if not prefix_re.search(line):
+            has_prefix = prefix_re.search(line)
+            has_kw = kw_any.search(line)
+            if not (has_prefix or has_kw):
                 continue
             if len(line) > MAX_LINE:
                 skipped["long_line"] += 1
                 continue
-            kept, why = line_occurrences(line, by_prefix, prefix_re, provider_of)
-            skipped.update(why)
-            for s, v, tids, prov in kept:
+            kept = []
+            if has_prefix:
+                kp, why = line_occurrences(line, by_prefix, prefix_re, provider_of)
+                skipped.update(why)
+                kept += [(s_, v_, t_, p_, None) for s_, v_, t_, p_ in kp]
+            if has_kw:
+                kk, why = keyword_occurrences(line, kw_anchors, taken={k[0] for k in kept})
+                skipped.update({f"keyword:{k}": n for k, n in why.items()})
+                kept += kk
+            for s, v, tids, prov, kw_ident in kept:
                 key = (v, line)
                 if key in seen_key:
                     o = occ[seen_key[key]]
@@ -387,11 +472,14 @@ def stage_extract():
                 e = s + len(v)
                 oid = f"o{len(occ):06d}"
                 seen_key[key] = len(occ)
-                values[oid] = {"value": v, "line": line, "start": s}
+                values[oid] = {"value": v, "line": line, "start": s,
+                               # keyword types keep their keyword in the control line
+                               "key": f"{kw_ident}_value" if kw_ident else "cfg_value"}
                 occ.append({
                     "id": oid, "repo": rec["repo"], "commit": rec["commit"],
                     "path": rec["path"], "blob": rec["blob"], "line_no": ln,
                     "query_prefix": rec["prefix"], "types": tids, "providers": prov,
+                    "anchor": "keyword" if kw_ident else "prefix",
                     "follow": follow_class(line[e] if e < len(line) else ""),
                     "precede": follow_class(line[s - 1] if s > 0 else ""),
                     "last_char": v[-1], "length": len(v),
@@ -451,7 +539,7 @@ def stage_build():
         oid, v, real = rec["id"], rec["value"], rec["line"]
         n = int(oid[1:])
         sid = f"s{n:07d}"
-        canonical = gl.PREFIX_CONTEXTS["canonical"]("cfg_value", v)
+        canonical = gl.PREFIX_CONTEXTS["canonical"](rec.get("key", "cfg_value"), v)
         follow, lead = interventions(real, rec["start"], v, canonical)
         texts = {"control": canonical, "line": real, "follow": follow, "lead": lead}
         for c, text in texts.items():
@@ -808,6 +896,7 @@ def stage_analyse():
            "n_repositories": len({o["repo"] for o in occ}),
            "n_providers": len({p for o in occ for p in o["providers"]}),
            "n_distinct_values": len({o.get("value_group", o["id"]) for o in occ}),
+           "n_by_anchor": dict(Counter(o.get("anchor", "prefix") for o in occ)),
            "follow_classes": dict(Counter(o["follow"] for o in occ).most_common()),
            # The character classes Gitleaks 8.21.2's terminator group accepts;
            # later tables differ in '|' and in escape sequences (see the paper).
@@ -839,6 +928,7 @@ def stage_analyse():
             if not ctl:
                 continue
             rows.append({"repo": o["repo"], "follow": o["follow"],
+                         "anchor": o.get("anchor", "prefix"),
                          "providers": o["providers"],
                          "value_group": o.get("value_group", o["id"]),
                          "hyphen": o["last_char"] == "-",
@@ -922,6 +1012,13 @@ def stage_analyse():
                 "n": sum(not r["test_or_doc_path"] for r in rows),
                 "context_misses": sum(r["miss"] for r in rows if not r["test_or_doc_path"])},
             "cause_of_context_misses": dict(cause),
+            # self-identifying formats against keyword-anchored ones
+            "by_anchor": {k: {"covered": sum(r["anchor"] == k for r in rows),
+                              "context_misses": sum(r["anchor"] == k for r in miss),
+                              "restored_by_edit": sum(1 for r in miss if r["anchor"] == k and r["follow_edit"]),
+                              "with_following_character": sum(1 for r in miss if r["anchor"] == k
+                                                              and r["follow_edit"] is not None)}
+                          for k in ("prefix", "keyword")},
             "follow_edit_by_class": {k: {"misses": m, "restored_by_edit": s}
                                      for k, (m, s) in sorted(restored_by_class.items(),
                                                              key=lambda kv: -kv[1][0])},
@@ -982,7 +1079,8 @@ def stage_export(dest):
     with gzip.open(dest, "wt") as fh:
         for o in occ:
             sid = f"s{int(o['id'][1:]):07d}"
-            rec = {"id": o["id"], "providers": o["providers"], "types": o["types"],
+            rec = {"id": o["id"], "anchor": o.get("anchor", "prefix"),
+                   "providers": o["providers"], "types": o["types"],
                    "follow": o["follow"], "precede": o["precede"],
                    "ends_in_hyphen": o["last_char"] == "-", "length": o["length"],
                    "test_or_doc_path": o["test_or_doc_path"],

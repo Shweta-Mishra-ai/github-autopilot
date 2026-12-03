@@ -149,3 +149,33 @@ class TestAttribution:
         assert wl.detected(o, "gitleaks", ["github-pat"])
         assert not wl.detected(o, "gitleaks", ["generic-api-key"])
         assert not wl.detected(o, "gitleaks", [])
+
+
+class TestKeywordOccurrences:
+    HEX = "".join(rng.choice("0123456789abcdef") for _ in range(32))
+    UUID = "-".join("".join(rng.choice("0123456789abcdef") for _ in range(n)) for n in (8, 4, 4, 4, 12))
+    ANCH = [{"id": "GL:heroku-api-key", "provider": "heroku", "kw": re.compile("(?:heroku)", re.I),
+             "kw_src": "(?:heroku)", "secret": re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")},
+            {"id": "GL:adobe-client-id", "provider": "adobe", "kw": re.compile("(?:adobe)", re.I),
+             "kw_src": "(?:adobe)", "secret": re.compile(r"[a-f0-9]{32}")}]
+
+    def test_an_assignment_after_the_keyword_is_kept_with_its_identifier(self):
+        for line in (f'HEROKU_API_KEY = "{self.UUID}"', f'"heroku_key": "{self.UUID}",',
+                     f"heroku_token: {self.UUID}", f"export HEROKU_API_KEY={self.UUID}"):
+            kept, _ = wl.keyword_occurrences(line, self.ANCH)
+            assert [(v, t) for _s, v, t, _p, _k in kept] == [(self.UUID, ["GL:heroku-api-key"])], line
+            assert kept[0][4].lower().startswith("heroku")
+
+    def test_a_value_not_assigned_to_the_keyword_is_not_taken(self):
+        kept, why = wl.keyword_occurrences(f"# heroku docs, commit {self.HEX}", self.ANCH)
+        assert kept == []
+
+    def test_a_value_inside_a_longer_token_is_not_taken(self):
+        kept, why = wl.keyword_occurrences(f"adobe_id = {self.HEX}ff00", self.ANCH)
+        assert kept == [] and why["followed_by_alnum"] == 1
+
+    def test_a_start_already_taken_by_a_prefix_occurrence_is_skipped(self):
+        line = f'HEROKU_API_KEY = "{self.UUID}"'
+        start = line.index(self.UUID)
+        kept, _ = wl.keyword_occurrences(line, self.ANCH, taken={start})
+        assert kept == []

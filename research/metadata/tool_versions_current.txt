@@ -37,3 +37,9 @@ trufflehog-repaired 3.100.1   6b3754dee8ad1083c9797c23241e9fd9fbb1e17ade5885f259
 # and fixes that pattern; on all 16,172 control and real lines the two
 # versions report the same rules for every file (0 files differ).
 autopilot-current   36f2dd4   (git worktree of the application repository)
+#
+# Added for the second real-value run (2026-12-03):
+trivy         0.77.0    ced1c210b96d6c27142c6d08b2abcd5a818cc3248c9d98deb23e8f93ed39ac37  github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz
+#   archive SHA-256 c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6, equal to the release's checksums.txt
+#   run: trivy fs --scanners secret --format json --quiet --skip-db-update --offline-scan
+secretlint    14.1.0    npm, with @secretlint/secretlint-rule-preset-recommend 13.1.0 (@secretlint/core 14.1.0)

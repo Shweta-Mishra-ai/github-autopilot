@@ -189,6 +189,13 @@ def stage_search():
     seen = set()
     if os.path.exists(out):
         seen = {json.loads(line)["blob"] for line in open(out)}
+    # A page that returned only already-seen files leaves no manifest line;
+    # the search log records it, so a resumed run does not query it again.
+    if os.path.exists(_p("search_log.jsonl")):
+        for line in open(_p("search_log.jsonl")):
+            r = json.loads(line)
+            if not r.get("error"):
+                done.add(f"{r['prefix']}#{r['page']}")
     log = open(_p("search_log.jsonl"), "a")
     prefixes = search_prefixes(anchor_types())
     print(f"{len(prefixes)} prefixes to search", file=sys.stderr)

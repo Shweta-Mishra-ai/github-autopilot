@@ -46,6 +46,11 @@ jobs:
         run: python benchmarks/verify_paper.py
       - name: Every number in the TSE manuscript matches the raw results
         run: python benchmarks/verify_tse.py
+      - name: Every number in the ISSTA manuscript is generated from the raw results
+        # --allow-pending: the two author actions (artifact URL, upstream
+        # report status) stay marked until they are done; an undefined or
+        # stale number fails regardless.
+        run: python paper/issta2027/verify.py --allow-pending
 
   replicate:
     name: Gitleaks full-table battery reproduces exactly

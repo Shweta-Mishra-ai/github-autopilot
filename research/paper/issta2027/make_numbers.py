@@ -188,6 +188,47 @@ def repairs(n):
     n["rep.th399.findings"] = th(r2["totals_stable"]["source"])
 
 
+def repairs_current(n):
+    """Real-code checks of both repairs on the current Gitleaks-lineage tables,
+    and of the TruffleHog 3.100.1 repair."""
+    for name, key in (("gitleaks8301_r1p_r2p_validation.json", "gl830"),
+                      ("betterleaks1101_r1p_r2p_validation.json", "bl1101")):
+        d = load(name)
+        if not d:
+            continue
+        rw = load("realworld_multilang_bench.json")
+        assert (d["n_files"], d["n_lines"]) == (rw["n_files"], rw["n_lines"])
+        for v in ("R1P", "R2P"):
+            assert d["added"][v]["n"] == d["removed"][v]["n"] == 0, (name, v)
+            assert d["totals"][v] == d["totals"]["original"]
+        n[f"rc.{key}.findings"] = th(d["totals"]["original"])
+    r1, r2 = load("repair/betterleaks-1.10.1.R1P.json"), load("repair/betterleaks-1.10.1.R2P.json")
+    if r1 and r2:
+        assert set(r1["rules"]) == set(r2["rules"])     # both repairs edit the same rules
+        n["rep.bl1101.rules"] = str(r1["n_changed"])
+    g2 = load("repair/gitleaks-8.30.1.R2P.json")
+    if g2:
+        assert set(g2["rules"]) == set(load("repair/gitleaks-8.30.R1P.json")["rules"])
+    th3 = load("repair/repair_trufflehog_3.100.1.json")
+    if th3:
+        n["rep.th3100.patterns"] = str(th3["n_patterns_repaired"])
+        n["rep.th3100.files"] = str(th3["n_files_changed"])
+    t = load("trufflehog3100_repair_validation.json")
+    if t:
+        r = t["realworld"]
+        assert r["release_vs_source"] == {"release_only": 0, "source_only": 0}
+        assert r["added"]["n"] == 0 and r["totals_stable"]["release"] == r["totals_stable"]["source"]
+        n["rc.th3100.release"] = th(r["totals_stable"]["release"])
+        n["rc.th3100.repaired"] = th(r["totals_stable"]["repaired"])
+        n["rc.th3100.removed"] = th(r["removed"]["n"])
+        assert set(r["removed"]["by_detector"]) == {"URI"}
+        f = load("trufflehog3100_uri_flicker.json")
+        runs = [x for v in f["uri_findings_per_run"].values() for x in v]
+        assert len(set(f["uri_findings_per_run"]["trufflehog 3.100.1 (release)"])) > 1  # the release flickers
+        n["rc.th3100.flickerLo"], n["rc.th3100.flickerHi"] = str(min(runs)), str(max(runs))
+        n["rc.th3100.flickerRuns"] = str(len(f["uri_findings_per_run"]["trufflehog 3.100.1 (release)"]))
+
+
 # ── the battery through the current releases ────────────────────────────────
 CURRENT = {"gitleaks@8.30.1": "GLc", "gitleaks@8.30.1+R1P": "GLcR",
            "betterleaks@1.10.1": "BLc", "betterleaks@1.10.1+R1P": "BLcR",
@@ -293,6 +334,18 @@ def wild(n):
     n["w.hyphenAdm.share"] = pct(fh["share"])
     n["w.hyphenAdm.ci"] = ci_pct(fh["wilson95"])
     n["w.hyphenAdm.dv"], n["w.hyphenAdm.dvk"] = th(fh["distinct_values"]), th(fh["distinct_values_ending_in_hyphen"])
+    n["w.hyphenAdm.dvshare"] = pct(fh["distinct_values_ending_in_hyphen"] / fh["distinct_values"])
+    # providers the text names
+    for tool, s_ in (("gitleaks@8.21.2", "GL"), ("gitleaks@8.30.1", "GLc"), ("betterleaks@1.10.1", "BLc"),
+                     ("kingfisher@2.20.0", "KFc")):
+        mp = w["tools"][tool]["context_misses_by_provider"]
+        for prov in ("gcp", "aws", "grafana"):
+            v = mp.get(prov, {"misses": 0, "covered": 0, "outside_test_paths": 0, "by_follow": {}})
+            n[f"w.{s_}.p.{prov}.miss"], n[f"w.{s_}.p.{prov}.cov"] = th(v["misses"]), th(v["covered"])
+            n[f"w.{s_}.p.{prov}.nontest"] = th(v["outside_test_paths"])
+            for cls, k in v["by_follow"].items():
+                if SAFE.get(cls):
+                    n[f"w.{s_}.p.{prov}.fc.{SAFE[cls]}"] = th(k)
     for name, s in WILD_TOOLS.items():
         t = w["tools"].get(name)
         if not t:
@@ -336,15 +389,50 @@ def wild(n):
             k = SAFE.get(cls)
             if k:
                 n[f"w.{s}.fc.{k}.restored"] = th(v["restored_by_edit"])
+        listed = {"&", "\\", ")", "%", ".", ",", "<"}
+        n[f"w.{s}.fc.other.miss"] = th(sum(v["context_misses"] for c, v in t["by_follow"].items()
+                                          if c not in listed))
         fe = t["file_name_effect"]
         n[f"w.{s}.fileLost"], n[f"w.{s}.fileGained"] = th(fe["lost_by_file_name"]), th(fe["gained_by_file_name"])
+    cs = load("wild_corpus_stats.json")
+    if cs:
+        n["w.prefixes"], n["w.requests"] = th(cs["n_prefixes_searched"]), th(cs["n_search_requests"])
+        n["w.manifest"], n["w.manifestRepos"] = th(cs["n_files_in_manifest"]), th(cs["n_repositories_in_manifest"])
+        st = cs["fetch_status"]
+        assert set(st) <= {"ok", "cached", "http_404"}, st   # no hash mismatch, no failure
+        n["w.verified"] = th(st.get("ok", 0) + st.get("cached", 0))
+        n["w.gone"] = th(st.get("http_404", 0))
+        n["w.filesWithLiteral"] = th(cs["extract"]["n_files_with_occurrence"])
+        sk = cs["extract"]["skipped"]
+        n["w.skip.longLine"], n["w.skip.twoLiterals"] = th(sk["long_line"]), th(sk["two_literals_one_provider"])
+        n["w.skip.alnum"] = th(sk["followed_by_alnum"])
+    for rep, rec in w.get("repair_vs_base", {}).items():
+        key = WILD_TOOLS[rep]
+        assert rec["control"]["lost"] == 0 and rec["line"]["lost"] == 0, (rep, "a widening repair lost a detection")
+        n[f"w.rvb.{key}.line.gained"] = th(rec["line"]["gained"])
+        n[f"w.rvb.{key}.control.gained"] = th(rec["control"]["gained"])
+    rvb = w.get("repair_vs_base", {})
+    for rep, base_key in (("gitleaks@8.30.1+R", "GLc"), ("gitleaks@8.30.1+R2P", "GLc"),
+                          ("betterleaks@1.10.1+R", "BLc"), ("betterleaks@1.10.1+R2P", "BLc")):
+        if rep in rvb:
+            n[f"w.{WILD_TOOLS[rep]}.recoveredShare"] = pct(
+                rvb[rep]["line"]["gained"] / w["tools"][[k for k, v in WILD_TOOLS.items() if v == base_key][0]]["context_misses"], 0)
+    th_rep = w["repair_vs_base"].get("trufflehog@3.100.1+R")
+    if th_rep:   # the text says: every value the TruffleHog repair adds ends in a hyphen
+        assert set(th_rep["control"]["gained_by"]) == {"hyphen"}, th_rep
+    # the text: the one-character edit never costs a detection; the canonical
+    # prefix costs one only for detect-secrets
+    for name, t in w["tools"].items():
+        se = t["intervention_side_effects"]
+        assert se["follow_edit_loses_a_line_detection"] == 0, name
+        assert se["lead_swap_loses_a_line_detection"] == 0 or name == "detectsecrets@1.5.0", name
     for name, per_cond in w.get("build_vs_release", {}).items():
         n[f"w.buildDiff.{WILD_TOOLS.get(name, name)}"] = th(sum(per_cond.values()))
 
 
 def generate():
     n = {}
-    for f in (battery, fulltable, realcode, repairs, current, wild):
+    for f in (battery, fulltable, realcode, repairs, repairs_current, current, wild):
         f(n)
     lines = ["% Generated by make_numbers.py from results/; do not edit."]
     for k in sorted(n):

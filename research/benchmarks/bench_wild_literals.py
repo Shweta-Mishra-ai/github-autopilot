@@ -849,8 +849,13 @@ def stage_analyse():
                                 "with_context_miss": len({r["value_group"] for r in miss}),
                                 "with_context_miss_outside_test_paths": len(
                                     {r["value_group"] for r in miss if not r["test_or_doc_path"]})},
-            "context_misses_by_provider": {p: {"misses": k, "covered": cov_prov[p]}
-                                           for p, k in miss_prov.most_common(10)},
+            "context_misses_by_provider": {
+                p: {"misses": k, "covered": cov_prov[p],
+                    "outside_test_paths": sum(1 for r in miss if p in r["providers"]
+                                              and not r["test_or_doc_path"]),
+                    "by_follow": dict(Counter(r["follow"] for r in miss
+                                              if p in r["providers"]).most_common(6))}
+                for p, k in miss_prov.most_common()},
             "follow_edit_restored_share": (
                 {"n": len(editable), "restored": sum(r["restored"] for r in editable),
                  "share": round(sum(r["restored"] for r in editable) / len(editable), 4),
@@ -887,6 +892,33 @@ def stage_analyse():
                                  "gained_by_file_name": sum(r["file"] and not r["line"] for r in rows)},
             "wall_s": res.get("wall_s"),
         }
+    # Each repair against the build it repairs, on every value: what it gains
+    # and what it loses, per condition. A repair that only widens may lose
+    # nothing; a value it gains in `control` is one the unrepaired scanner
+    # misses even in the canonical line -- a defect in the value, which no
+    # context comparison can show (a final hyphen before the closing quote).
+    pairs = {"gitleaks@8.21.2+R1P": "gitleaks@8.21.2", "gitleaks@8.30.1+R": "gitleaks@8.30.1",
+             "gitleaks@8.30.1+R2P": "gitleaks@8.30.1", "betterleaks@1.10.1+R": "betterleaks@1.10.1",
+             "betterleaks@1.10.1+R2P": "betterleaks@1.10.1",
+             "trufflehog@3.100.1+R": "trufflehog@3.100.1-src", "autopilot@current": "autopilot@38b2013"}
+    out["repair_vs_base"] = {}
+    for rep, base in pairs.items():
+        if rep not in scans or base not in scans:
+            continue
+        kind = scans[rep]["kind"]
+        rec = {"base": base}
+        for c in ("control", "line"):
+            gained, lost = Counter(), Counter()
+            for sid, o in by_sid.items():
+                a = detected(o, kind, scans[base][c].get(sid, []))
+                b = detected(o, kind, scans[rep][c].get(sid, []))
+                if b and not a:
+                    gained["hyphen" if o["last_char"] == "-" else o["follow"]] += 1
+                elif a and not b:
+                    lost[o["follow"]] += 1
+            rec[c] = {"gained": sum(gained.values()), "lost": sum(lost.values()),
+                      "gained_by": dict(gained.most_common(8)), "lost_by": dict(lost.most_common(8))}
+        out["repair_vs_base"][rep] = rec
     print(json.dumps(out, indent=2))
 
 

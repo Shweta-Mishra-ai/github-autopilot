@@ -1,0 +1,128 @@
+{
+ "design": "bench_fixtures.py \u2014 where the scanners' own tests put a credential.",
+ "gitleaks@8.30.1": {
+  "n_examples": 6396,
+  "n_rules": 220,
+  "by_following_character": {
+   "quote": 4759,
+   "EOL": 812,
+   "newline": 239,
+   "\\": 219,
+   "p": 152,
+   "a": 28,
+   "-": 27,
+   "b": 20,
+   "L": 16,
+   "whitespace": 13,
+   "l": 12,
+   "k": 12,
+   "S": 12,
+   "@": 12,
+   "n": 10,
+   "N": 8,
+   "s": 8,
+   ";": 5,
+   ")": 4,
+   "G": 4,
+   "T": 4,
+   "P": 4,
+   "6": 4,
+   "3": 4,
+   "&": 2,
+   "<": 1,
+   "/": 1,
+   "o": 1,
+   "w": 1,
+   "J": 1,
+   "c": 1
+  },
+  "before_paren_comma_amp": 6,
+  "rules_with_an_example_before_paren_comma_amp": [
+   "azure-ad-client-secret",
+   "easypost-api-token",
+   "easypost-test-api-token",
+   "sentry-org-token"
+  ],
+  "share_quote_or_line_end": 0.9084,
+  "sample_templates": {
+   "active": 26,
+   "todo": [
+    "json - escaped string",
+    "json - string key/value",
+    "xml - element",
+    "xml - attribute",
+    "xml - key/value elements",
+    "yaml - multiline - literal",
+    "yaml - multiline - folding",
+    "java - escaped quotes",
+    "kotlin - type",
+    "php - null coalesce",
+    "url - basic auth",
+    "url - query parameter",
+    "comment - slash",
+    "comment - slash multiline",
+    "comment - hashtag",
+    "comment - semicolon",
+    "csv - unquoted",
+    "misc - comma suffix",
+    "sql - tabular",
+    "sql",
+    "make - append"
+   ]
+  }
+ },
+ "noseyparker@0.24.0": {
+  "n_examples": 380,
+  "n_rules": 183,
+  "by_following_character": {
+   "quote": 156,
+   "EOL": 110,
+   "whitespace": 26,
+   ":": 25,
+   "newline": 23,
+   ";": 17,
+   "&": 6,
+   ".": 5,
+   "/": 4,
+   "@": 3,
+   "<": 2,
+   "=": 1,
+   "-": 1,
+   "}": 1
+  },
+  "before_paren_comma_amp": 6,
+  "rules_with_an_example_before_paren_comma_amp": [
+   "np.blynk.1",
+   "np.blynk.8",
+   "np.slack.4"
+  ],
+  "share_quote_or_line_end": 0.7605,
+  "n_rules_with_examples": 183
+ },
+ "kingfisher@2.20.0": {
+  "n_examples": 12,
+  "n_rules": 503,
+  "by_following_character": {
+   "quote": 4,
+   ";": 3,
+   "&": 2,
+   "EOL": 2,
+   "}": 1
+  },
+  "before_paren_comma_amp": 2,
+  "rules_with_an_example_before_paren_comma_amp": [
+   "kingfisher.connection-string.password.jdbc-query"
+  ],
+  "share_quote_or_line_end": 0.5,
+  "n_rules_with_examples": 5
+ },
+ "trufflehog@3.100.1": {
+  "n_patterns_admitting_a_non_word_final_character": 407,
+  "test_strings_matched": {
+   "ends_in_word_character": 3224,
+   "ends_in_non_word_character": 255
+  },
+  "patterns_with_a_test_string_ending_in_a_non_word_character": 24,
+  "patterns_with_none": 383
+ }
+}

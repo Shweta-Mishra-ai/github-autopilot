@@ -624,6 +624,47 @@ def run_detectsecrets(tree, binary):
     return out
 
 
+def run_trivy(tree, binary, secret_config=None):
+    """Trivy's secret scanner. Findings carry the rule's ID (aws-access-key-id,
+    github-pat). `secret_config` can disable built-in allow rules: the
+    battery's URL contexts use example.com, and Trivy's `examples` allow rule
+    drops any line containing "example", which would measure the allowlist,
+    not the boundary."""
+    cache = _scratch()
+    cmd = [binary, "fs", "--scanners", "secret", "--format", "json", "--quiet",
+           "--cache-dir", cache, "--skip-db-update", "--offline-scan"]
+    if secret_config:
+        cmd += ["--secret-config", secret_config]
+    p = subprocess.run(cmd + [tree], capture_output=True, text=True, timeout=14400)
+    out = defaultdict(set)
+    for res in (json.loads(p.stdout or "{}").get("Results") or []):
+        sid = _sid_of(res.get("Target", ""))
+        if sid:
+            out[sid].update(s["RuleID"] for s in res.get("Secrets") or [])
+    shutil.rmtree(cache, ignore_errors=True)
+    return out
+
+
+SECRETLINT_DIR = os.environ.get("SECRETLINT_DIR", os.path.join(gl._ROOT, "tools", "secretlint"))
+
+
+def run_secretlint(tree, batch=2000):
+    """secretlint with @secretlint/secretlint-rule-preset-recommend, in
+    batches of files (one glob over hundreds of thousands of files exhausts
+    node's memory). Findings carry the rule ID of the provider's rule."""
+    files = sorted(_files(tree))
+    out = defaultdict(set)
+    for i in range(0, len(files), batch):
+        p = subprocess.run(["npx", "--no-install", "secretlint", "--format", "json",
+                            "--no-color", *files[i:i + batch]],
+                           cwd=SECRETLINT_DIR, capture_output=True, text=True, timeout=14400)
+        for rec in json.loads(p.stdout or "[]"):
+            sid = _sid_of(rec.get("filePath", ""))
+            if sid:
+                out[sid].update(m["ruleId"] for m in rec.get("messages", []))
+    return out
+
+
 def tool_configs():
     """Each scanner configuration measured: (name, kind, run). Studied
     versions are the battery's; current ones are the releases of 2026-12-02."""
@@ -649,6 +690,9 @@ def tool_configs():
             t, f"{b}/trufflehog-3.100.1")[0]),
         "kingfisher@2.20.0": ("kingfisher", lambda t, c: run_kingfisher(
             t, f"{b}/kingfisher-2.20.0")[0]),
+        # added 2026-12-03; real values are scanned with each tool's defaults
+        "trivy@0.77.0": ("trivy", lambda t, c: run_trivy(t, f"{b}/trivy-0.77.0")),
+        "secretlint@14.1.0": ("secretlint", lambda t, c: run_secretlint(t)),
     }
     if os.environ.get("SUBJECT_REPO_CURRENT"):
         cfgs["autopilot@current"] = ("autopilot", lambda t, c: run_autopilot(

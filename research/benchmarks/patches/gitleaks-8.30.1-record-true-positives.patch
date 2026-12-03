@@ -1,0 +1,60 @@
+diff --git a/cmd/generate/config/utils/validate.go b/cmd/generate/config/utils/validate.go
+index 8b19292..ee6cd95 100644
+--- a/cmd/generate/config/utils/validate.go
++++ b/cmd/generate/config/utils/validate.go
+@@ -5,18 +5,22 @@
+ package utils
+ 
+ import (
++	"encoding/json"
++	"os"
+ 	"strings"
+ 
+ 	"github.com/zricethezav/gitleaks/v8/cmd/generate/config/base"
+ 	"github.com/zricethezav/gitleaks/v8/config"
+ 	"github.com/zricethezav/gitleaks/v8/detect"
+ 	"github.com/zricethezav/gitleaks/v8/logging"
++	"github.com/zricethezav/gitleaks/v8/report"
+ )
+ 
+ func Validate(rule config.Rule, truePositives []string, falsePositives []string) *config.Rule {
+ 	r := &rule
+ 	d := createSingleRuleDetector(r)
+ 	for _, tp := range truePositives {
++		dumpTP(r.RuleID, tp, d.DetectString(tp))
+ 		if len(d.DetectString(tp)) < 1 {
+ 			logging.Fatal().
+ 				Str("rule", r.RuleID).
+@@ -43,6 +47,7 @@ func ValidateWithPaths(rule config.Rule, truePositives map[string]string, falseP
+ 	d := createSingleRuleDetector(r)
+ 	for path, tp := range truePositives {
+ 		f := detect.Fragment{Raw: tp, FilePath: path}
++		dumpTP(r.RuleID, tp, d.Detect(f))
+ 		if len(d.Detect(f)) != 1 {
+ 			logging.Fatal().
+ 				Str("rule", r.RuleID).
+@@ -95,3 +100,24 @@ func createSingleRuleDetector(r *config.Rule) *detect.Detector {
+ 	}
+ 	return detect.NewDetector(cfg)
+ }
++
++
++// dumpTP records each true-positive example and the secrets the rule found in
++// it (research instrumentation; GL_TP_DUMP names the output file).
++func dumpTP(rule string, tp string, findings []report.Finding) {
++	path := os.Getenv("GL_TP_DUMP")
++	if path == "" {
++		return
++	}
++	secrets := []string{}
++	for _, f := range findings {
++		secrets = append(secrets, f.Secret)
++	}
++	b, _ := json.Marshal(map[string]any{"rule": rule, "tp": tp, "secrets": secrets})
++	fh, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
++	if err != nil {
++		return
++	}
++	defer fh.Close()
++	_, _ = fh.Write(append(b, '\n'))
++}

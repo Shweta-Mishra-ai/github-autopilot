@@ -120,6 +120,187 @@ def overview():
     plt.close(fig)
 
 
+# ── data figures ────────────────────────────────────────────────────────────
+RES = os.path.join(ROOT, "results")
+BLUE, ORANGE, VIOLET, AQUA = "#257de0", "#f47230", "#6a4ce2", "#00b894"
+GRID = "#e3e3e3"
+TEXT2 = "#666666"
+
+
+def _load(name):
+    p = os.path.join(RES, name)
+    return json.load(open(p)) if os.path.exists(p) else None
+
+
+def _axes_style(ax):
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    for side in ("left", "bottom"):
+        ax.spines[side].set_color("#999999")
+    ax.tick_params(colors=INK, labelsize=7)
+    ax.xaxis.grid(True, color=GRID, lw=0.5)
+    ax.set_axisbelow(True)
+
+
+CTX = [("unquoted", "unquoted"), ("yaml_value", "YAML"), ("env_file", ".env"),
+       ("in_parens", "f(v)"), ("url_query_amp", "?k=v&"), ("trailing_comma", "k=v, …"),
+       ("trailing_hyphen", "ends in -")]
+
+
+def heatmap():
+    """Share of label-matched types each context defeats entirely, per scanner."""
+    ms = _load("multitool_summary.json")
+    cur = _load("multitool_current_bench.json")
+    new = _load("multitool_newtools_bench.json")
+    rows = []
+    if cur:
+        for name, lab in (("gitleaks@8.30.1", "Gitleaks 8.30.1"), ("betterleaks@1.10.1", "Betterleaks 1.10.1"),
+                          ("kingfisher@2.20.0", "Kingfisher 2.20.0"), ("trufflehog@3.100.1", "TruffleHog 3.100.1")):
+            rows.append((lab, cur["tools"][name]["defect_prevalence"]))
+    if new:
+        for name, lab in (("trivy@0.77.0", "Trivy 0.77.0"), ("secretlint@14.1.0", "secretlint 14.1.0")):
+            if name in new["tools"]:
+                rows.append((lab, new["tools"][name]["defect_prevalence"]))
+    dp = ms["defect_prevalence"]
+    for key, lab in (("noseyparker", "Nosey Parker 0.24.0"), ("detectsecrets", "detect-secrets 1.5.0"),
+                     ("autopilot", "AP")):
+        rows.append((lab, dp[key]))
+    import numpy as np
+    from matplotlib.colors import LinearSegmentedColormap
+    cmap = LinearSegmentedColormap.from_list("seq", ["#f4f8fd", "#a9c9f0", BLUE, "#0b3f7a"])
+    M = np.array([[r[c]["total_failure"] / r[c]["types"] if r.get(c) and r[c]["types"] else np.nan
+                   for c, _ in CTX] for _, r in rows])
+    fig, ax = plt.subplots(figsize=(5.6, 0.26 * len(rows) + 0.9))
+    ax.imshow(M, cmap=cmap, vmin=0, vmax=1, aspect="auto")
+    for i, (_, r) in enumerate(rows):
+        for j, (c, _) in enumerate(CTX):
+            v = r.get(c)
+            if not v or not v["types"]:
+                continue
+            frac = v["total_failure"] / v["types"]
+            ax.text(j, i, f"{v['total_failure']}/{v['types']}", ha="center", va="center", fontsize=6.2,
+                    color="white" if frac > 0.45 else INK)
+    ax.set_xticks(range(len(CTX)), [l for _, l in CTX], fontsize=7, family="DejaVu Sans Mono")
+    ax.set_yticks(range(len(rows)), [l for l, _ in rows], fontsize=7)
+    ax.xaxis.tick_top()
+    ax.tick_params(length=0)
+    for side in ax.spines.values():
+        side.set_visible(False)
+    ax.set_xticks(np.arange(-.5, len(CTX)), minor=True)
+    ax.set_yticks(np.arange(-.5, len(rows)), minor=True)
+    ax.grid(which="minor", color="white", lw=1.5)
+    ax.tick_params(which="minor", length=0)
+    fig.tight_layout()
+    fig.savefig(os.path.join(OUT, "heatmap.pdf"))
+    fig.savefig(os.path.join(OUT, "heatmap.png"), dpi=200)
+    plt.close(fig)
+
+
+REAL = [("gitleaks@8.21.2", "Gitleaks 8.21.2"), ("gitleaks@8.30.1", "Gitleaks 8.30.1"),
+        ("betterleaks@1.10.1", "Betterleaks 1.10.1"), ("kingfisher@2.11.1", "Kingfisher 2.11.1"),
+        ("kingfisher@2.20.0", "Kingfisher 2.20.0"), ("trivy@0.77.0", "Trivy 0.77.0"),
+        ("secretlint@14.1.0", "secretlint 14.1.0"), ("detectsecrets@1.5.0", "detect-secrets 1.5.0"),
+        ("noseyparker@0.24.0", "Nosey Parker 0.24.0"), ("autopilot@38b2013", "AP"),
+        ("trufflehog@3.82.13", "TruffleHog 3.82.13"), ("trufflehog@3.100.1", "TruffleHog 3.100.1")]
+
+
+def real_rates():
+    """Context-miss rate on real values, all occurrences and outside test paths."""
+    w = _load("wild_literals_analysis.json")
+    rows = [(lab, w["tools"][n]) for n, lab in REAL if n in w["tools"]]
+    fig, ax = plt.subplots(figsize=(5.6, 0.27 * len(rows) + 0.7))
+    for i, (lab, t) in enumerate(rows):
+        y = len(rows) - 1 - i
+        r, (lo, hi) = t["context_miss_rate"], t["context_miss_rate_cluster95"]
+        ax.plot([lo * 100, hi * 100], [y, y], color=BLUE, lw=1.6, solid_capstyle="round")
+        ax.plot(r * 100, y, "o", ms=6, color=BLUE, mec="white", mew=1.2, zorder=3)
+        o = t["outside_test_or_doc_paths"]
+        if o["n"]:
+            ax.plot(100 * o["context_misses"] / o["n"], y, "D", ms=5, mfc="white", mec=ORANGE, mew=1.4, zorder=3)
+        ax.text(max(hi * 100, r * 100) + 0.4, y, f"{t['context_misses']:,} of {t['covered_in_control']:,}",
+                va="center", fontsize=6.4, color=TEXT2)
+    ax.set_yticks(range(len(rows)), [l for l, _ in reversed(rows)], fontsize=7)
+    ax.set_xlabel("context misses: % of the real values the scanner reports in the canonical line", fontsize=7)
+    ax.set_xlim(0, max(t["context_miss_rate_cluster95"][1] for _, t in rows) * 100 + 7)
+    _axes_style(ax)
+    from matplotlib.lines import Line2D
+    ax.legend(handles=[Line2D([], [], marker="o", color=BLUE, lw=1.6, label="all occurrences (95% CI, repositories resampled)"),
+                       Line2D([], [], marker="D", ls="", mfc="white", mec=ORANGE, label="outside test and documentation paths")],
+              fontsize=6.4, frameon=False, loc="lower right")
+    fig.tight_layout()
+    fig.savefig(os.path.join(OUT, "realrates.pdf"))
+    fig.savefig(os.path.join(OUT, "realrates.png"), dpi=200)
+    plt.close(fig)
+
+
+def repairs():
+    """Real-value misses before and after each repair (all misses lost: 0)."""
+    w = _load("wild_literals_analysis.json")
+    groups = [("Gitleaks 8.30.1", [("original", "gitleaks@8.30.1"), ("R1P", "gitleaks@8.30.1+R"),
+                                   ("R2P", "gitleaks@8.30.1+R2P")]),
+              ("Betterleaks 1.10.1", [("original", "betterleaks@1.10.1"), ("R1P", "betterleaks@1.10.1+R"),
+                                      ("R2P", "betterleaks@1.10.1+R2P")]),
+              ("Gitleaks 8.21.2", [("original", "gitleaks@8.21.2"), ("R1P", "gitleaks@8.21.2+R1P")])]
+    colors = {"original": "#9aa5b1", "R1P": BLUE, "R2P": VIOLET}
+    fig, ax = plt.subplots(figsize=(5.6, 1.9))
+    y = 0
+    ticks = []
+    for g, bars in groups:
+        for lab, key in bars:
+            if key not in w["tools"]:
+                continue
+            m = w["tools"][key]["context_misses"]
+            ax.barh(y, m, height=0.72, color=colors[lab], edgecolor="white", lw=1)
+            ax.text(m + 12, y, f"{lab}: {m:,}", va="center", fontsize=6.4, color=INK)
+            y -= 1
+        ticks.append((y + len(bars) / 2 + 0.5, g))
+        y -= 0.6
+    ax.set_yticks([t for t, _ in ticks], [g for _, g in ticks], fontsize=7)
+    ax.tick_params(axis="y", length=0)
+    ax.set_xlabel("real values missed where they were written", fontsize=7)
+    _axes_style(ax)
+    ax.set_xlim(0, ax.get_xlim()[1] * 1.12)
+    fig.tight_layout()
+    fig.savefig(os.path.join(OUT, "repairs.pdf"))
+    fig.savefig(os.path.join(OUT, "repairs.png"), dpi=200)
+    plt.close(fig)
+
+
+def follow_chars():
+    """Context misses of Gitleaks 8.30.1 by the character after the value."""
+    w = _load("wild_literals_analysis.json")
+    order = ["&", "\\", ")", "%", ".", ",", "<"]
+    tools = [("gitleaks@8.30.1", "Gitleaks 8.30.1", BLUE), ("betterleaks@1.10.1", "Betterleaks 1.10.1", ORANGE),
+             ("kingfisher@2.20.0", "Kingfisher 2.20.0", VIOLET)]
+    import numpy as np
+    fig, ax = plt.subplots(figsize=(5.6, 2.0))
+    x = np.arange(len(order) + 1)
+    wdt = 0.27
+    for k, (key, lab, col) in enumerate(tools):
+        bf = w["tools"][key]["by_follow"]
+        vals = [bf.get(c, {}).get("context_misses", 0) for c in order]
+        vals.append(w["tools"][key]["context_misses"] - sum(vals))
+        ax.bar(x + (k - 1) * wdt, vals, width=wdt - 0.03, color=col, label=lab, edgecolor="white", lw=0.8)
+    ax.set_xticks(x, order + ["other"], family="DejaVu Sans Mono", fontsize=7.5)
+    ax.set_ylabel("context misses", fontsize=7)
+    ax.yaxis.grid(True, color=GRID, lw=0.5)
+    ax.xaxis.grid(False)
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    ax.tick_params(labelsize=7)
+    ax.set_axisbelow(True)
+    ax.legend(fontsize=6.6, frameon=False)
+    ax.set_xlabel("character after the value in the line where it was written", fontsize=7)
+    fig.tight_layout()
+    fig.savefig(os.path.join(OUT, "followchars.pdf"))
+    fig.savefig(os.path.join(OUT, "followchars.png"), dpi=200)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     overview()
+    heatmap()
+    real_rates()
+    repairs()
+    follow_chars()
     print("wrote", OUT)

@@ -117,6 +117,10 @@ FALLBACK = {
     "kingfisher": set(),
     "detectsecrets": {"Base64 High Entropy String", "Hex High Entropy String",
                       "Secret Keyword"},
+    # Scanners added on 2026-12-03, measured on the battery but not generators:
+    # neither has an unanchored fallback rule.
+    "trivy": set(),
+    "secretlint": set(),
 }
 
 
@@ -487,6 +491,10 @@ def provider_of_rule(tool, rule):
         return _norm(_head("NP", rule))
     if tool == "kingfisher":
         return _norm(_head("KF", rule))
+    if tool == "trivy":                       # aws-access-key-id, github-pat
+        return _norm(rule.split("-")[0])
+    if tool == "secretlint":                  # @secretlint/secretlint-rule-github
+        return _norm(rule.rsplit("secretlint-rule-", 1)[-1].split("-")[0])
     return _norm(rule)
 
 

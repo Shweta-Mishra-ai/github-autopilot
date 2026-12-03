@@ -76,6 +76,13 @@ def configs():
             d, f"{BIN}/trufflehog-3.100.1-rep")),
         "kingfisher@2.20.0": ("kingfisher", lambda d: (w.run_kingfisher(
             d, f"{BIN}/kingfisher-2.20.0")[0], 0)),
+        # Scanners added 2026-12-03 (not generators; their own rules are not in
+        # the battery's types). Trivy's `examples` allow rule is disabled: it
+        # drops any line containing "example", and the URL contexts use
+        # example.com (TRIVY_SECRET_CONFIG, written by this harness).
+        "trivy@0.77.0": ("trivy", lambda d: (w.run_trivy(
+            d, f"{BIN}/trivy-0.77.0", _trivy_config()), 0)),
+        "secretlint@14.1.0": ("secretlint", lambda d: (w.run_secretlint(d), 0)),
         # R2P: each provider rule ends where its secret's alphabet ends
         # (repair_gitleaks.py --release-r2), against R1P's added delimiters
         "gitleaks@8.30.1+R2P": ("gitleaks", lambda d: (w.run_gitleaks(
@@ -83,6 +90,13 @@ def configs():
         "betterleaks@1.10.1+R2P": ("gitleaks", lambda d: (w.run_gitleaks(
             d, f"{BIN}/betterleaks-1.10.1", f"{REPAIRED}/bl1101r2/betterleaks-1.9.R2P.toml", "dir"), 0)),
     }
+
+
+def _trivy_config():
+    path = os.path.join(tempfile.gettempdir(), "trivy-secret-battery.yaml")
+    with open(path, "w") as fh:
+        fh.write("disable-allow-rules:\n  - examples\n")
+    return path
 
 
 def corpus_digest(workdir, meta):

@@ -1,0 +1,10 @@
+{
+ "design": "analysis_trivy_quotes.py \u2014 does Trivy's quote-enclosed rule form predict which",
+ "rules": 65,
+ "enclosed_and_defeated_unquoted": 34,
+ "enclosed_not_defeated": [
+  "grafana-api-token"
+ ],
+ "not_enclosed_and_defeated": [],
+ "not_enclosed_not_defeated": 30
+}

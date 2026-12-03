@@ -1,0 +1,26 @@
+# Numbers the text uses whose experiment is still running. verify.py notes them
+# with --allow-pending (CI) and fails them without it (submission). Remove each
+# line when its number is generated; verify.py fails on a line it no longer needs.
+w.GLc.keyword.cov        # keyword-rule real values, run of 2026-12-03
+w.GLc.keyword.miss       # keyword-rule real values, run of 2026-12-03
+w.GLc.rob.lopoMax        # provider robustness analysis, run of 2026-12-03
+w.GLc.rob.lopoMin        # provider robustness analysis, run of 2026-12-03
+w.GLc.rob.noTop2         # provider robustness analysis, run of 2026-12-03
+w.GLc.rob.provCI         # provider robustness analysis, run of 2026-12-03
+w.SLc.cov                # secretlint 14.1.0 on the real values, run of 2026-12-03
+w.SLc.dv.cov             # secretlint 14.1.0 on the real values, run of 2026-12-03
+w.SLc.dv.miss            # secretlint 14.1.0 on the real values, run of 2026-12-03
+w.SLc.miss               # secretlint 14.1.0 on the real values, run of 2026-12-03
+w.SLc.nontest.cov        # secretlint 14.1.0 on the real values, run of 2026-12-03
+w.SLc.nontest.miss       # secretlint 14.1.0 on the real values, run of 2026-12-03
+w.SLc.restored.k         # secretlint 14.1.0 on the real values, run of 2026-12-03
+w.SLc.restored.n         # secretlint 14.1.0 on the real values, run of 2026-12-03
+w.TVc.cov                # Trivy 0.77.0 on the real values, run of 2026-12-03
+w.TVc.dv.cov             # Trivy 0.77.0 on the real values, run of 2026-12-03
+w.TVc.dv.miss            # Trivy 0.77.0 on the real values, run of 2026-12-03
+w.TVc.miss               # Trivy 0.77.0 on the real values, run of 2026-12-03
+w.TVc.nontest.cov        # Trivy 0.77.0 on the real values, run of 2026-12-03
+w.TVc.nontest.miss       # Trivy 0.77.0 on the real values, run of 2026-12-03
+w.TVc.restored.k         # Trivy 0.77.0 on the real values, run of 2026-12-03
+w.TVc.restored.n         # Trivy 0.77.0 on the real values, run of 2026-12-03
+w.kwNotProvider          # keyword-rule real values, run of 2026-12-03

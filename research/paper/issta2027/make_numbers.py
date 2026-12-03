@@ -491,6 +491,8 @@ def wild(n):
         sk = cs["extract"]["skipped"]
         n["w.skip.longLine"], n["w.skip.twoLiterals"] = th(sk["long_line"]), th(sk["two_literals_one_provider"])
         n["w.skip.alnum"] = th(sk["followed_by_alnum"])
+        if "keyword:identifier_does_not_name_provider" in sk:   # counted from the 2026-12-03 extraction on
+            n["w.kwNotProvider"] = th(sk["keyword:identifier_does_not_name_provider"])
     for rep, rec in w.get("repair_vs_base", {}).items():
         key = WILD_TOOLS[rep]
         assert rec["control"]["lost"] == 0 and rec["line"]["lost"] == 0, (rep, "a widening repair lost a detection")

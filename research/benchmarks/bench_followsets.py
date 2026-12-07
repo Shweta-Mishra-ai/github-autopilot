@@ -105,11 +105,97 @@ def battery_types():
     return out
 
 
+# ── rule-targeted samples ─────────────────────────────────────────────────
+# Some rules fire on real values in the canonical line but on none of the
+# battery's generated values: the battery generates from the rule tables of
+# the versions it was built for, and a later release narrowed the rule
+# (Gitleaks 8.30.1's aws-access-token takes [A-Z2-7]{16}, the 8.21.2 table
+# [A-Z0-9]{16}), or a detector wants a prefix or structure the battery's
+# generator does not produce (TruffleHog's GoogleGeminiAPIKey takes AIzaSy).
+# For each such rule we generate values from its own pattern, copied from the
+# scanner's source as cited, with a key carrying the keyword where the rule
+# needs one. Values are generated, never taken from the corpus; a target the
+# scanner does not report in the canonical line contributes nothing.
+SLACK_HOOK = r"https://hooks\.slack\.com/services/T[A-Z0-9]{10}/B[A-Z0-9]{10}/[A-Za-z0-9]{24}"
+UUIDISH = r"[a-z0-9]{8}-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{12}"
+TARGETS = [
+    # Gitleaks 8.30.1 / Betterleaks 1.10.1 tables; Kingfisher 2.20.0 imports
+    ("TG:aws-access-token", "cfg_value", r"(?:AKIA|ASIA|ABIA|ACCA)[A-Z2-7]{16}"),
+    ("TG:atlassian-api-token.1", "atlassian_value", r"[a-z0-9]{20}[a-f0-9]{4}"),
+    ("TG:atlassian-api-token.2", "cfg_value", r"ATATT3[A-Za-z0-9_=-]{186}"),
+    ("TG:microsoft-teams-webhook", "cfg_value",
+     rf"https://[a-z0-9]{{8}}\.webhook\.office\.com/webhookb2/{UUIDISH}@{UUIDISH}"
+     rf"/IncomingWebhook/[a-z0-9]{{32}}/{UUIDISH}"),
+    # also Trivy slack-web-hook, TruffleHog SlackWebhook, autopilot Slack Webhook
+    ("TG:slack-webhook-url", "cfg_value", SLACK_HOOK),
+    ("TG:slack-config-access-token", "cfg_value", r"xoxe\.xoxb-[0-9]-[A-Z0-9]{164}"),
+    ("TG:nuget-api-key", "cfg_value", r"oy2[a-p][a-z2-7]{15}[aq][a-z2-7]{25}[aeimquy4]"),
+    # Kingfisher betterleaks.mongodb-connection-string, Nosey Parker
+    # np.mongodb.1, TruffleHog MongoDB
+    ("TG:mongodb.1", "cfg_value",
+     r"mongodb\+srv://[a-z]{8}:[A-Za-z0-9]{16}@[a-z]{6}\.[a-z0-9]{5}\.mongodb\.net/[a-z]{6}"),
+    ("TG:mongodb.2", "cfg_value",
+     r"mongodb://[a-z]{8}:[A-Za-z0-9]{16}@[a-z]{6}\.[a-z]{6}\.com:27017"),
+    # Trivy 0.77.0 builtin rules (also TruffleHog Shippo)
+    ("TG:shippo-api-token", "cfg_value", r"shippo_live_[a-f0-9]{40}"),
+    ("TG:planetscale-api-token", "cfg_value", r"pscale_tkn_[A-Za-z0-9_]{43}"),
+    ("TG:openai-project-api-key", "cfg_value",
+     r"sk-proj-[A-Za-z0-9_]{40}T3BlbkFJ[A-Za-z0-9_]{40}"),
+    ("TG:linkedin-client-secret", "linkedin_client_secret", r"[a-z]{16}"),
+    ("TG:mailchimp-api-key", "mailchimp_api_key", r"[a-f0-9]{32}-us20"),
+    ("TG:twitter-token", "twitter_token", r"[a-f0-9]{40}"),
+    # TruffleHog 3.100.1 detectors (pkg/detectors/<name>)
+    ("TG:googlegemini", "cfg_value", r"AIzaSy[A-Za-z0-9_]{33}"),
+    ("TG:jdbc", "cfg_value",
+     r"jdbc:mysql://[a-z]{8}\.[a-z]{6}\.com:3306/[a-z]{8}\?user=[a-z]{6}&password=[A-Za-z0-9]{12}"),
+    ("TG:pypi", "cfg_value", r"pypi-AgEIcHlwaS5vcmcCJ[A-Za-z0-9_]{150}"),
+    ("TG:klaviyo", "cfg_value", r"pk_[0-9a-f]{34}"),
+    ("TG:gocardless", "gocardless_token", r"live_[0-9A-Za-z_]{40}"),
+    ("TG:exchangerateapi", "exchangerate_api_key", r"[a-f0-9]{24}"),
+    # secretlint 14.1.0 recommended preset
+    ("TG:1password", "cfg_value", r"ops_ey[A-Za-z0-9]{120}fQ=="),
+    ("TG:tailscale", "cfg_value", r"tskey-auth-[0-9A-Za-z]{12}-[0-9A-Za-z]{32}"),
+    # autopilot (app/security/enhanced_secrets.py)
+    ("TG:datadog", "datadog_api_key", r"[a-f0-9]{32}"),
+]
+
+
+def _b64url(b):
+    import base64
+    return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+
+def _jwt_sample():
+    """A structurally valid JWT (TruffleHog parses it), random claims."""
+    rnd = "".join(random.choice("abcdefghijklmnopqrstuvwxyz0123456789") for _ in range(12))
+    head = _b64url(b'{"alg":"HS256","typ":"JWT"}')
+    body = _b64url(json.dumps({"sub": rnd, "iat": random.randint(10**9, 2 * 10**9)},
+                              separators=(",", ":")).encode())
+    sig = _b64url(bytes(random.getrandbits(8) for _ in range(32)))
+    return f"{head}.{body}.{sig}"
+
+
+def targeted_types():
+    import exrex
+    random.seed(bm.SEED + 13)
+    out = []
+    for tid, key, gen in TARGETS:
+        rx, got = re.compile(gen, re.ASCII), []
+        while len(got) < SAMPLES_PER_TYPE:
+            v = exrex.getone(gen)
+            if rx.fullmatch(v):
+                got.append((key, v))
+        out.append((tid, got))
+    out.append(("TG:jwt", [("cfg_value", _jwt_sample()) for _ in range(SAMPLES_PER_TYPE)]))
+    return out
+
+
 def stage_build():
     shutil.rmtree(_p("tree"), ignore_errors=True)
     os.makedirs(_p("tree"))
     index, n = [], 0
-    for tid, samples in battery_types():
+    types = targeted_types() if os.environ.get("FOLLOW_TARGETED") else battery_types()
+    for tid, samples in types:
         for si, (key, v) in enumerate(samples):
             for ci, c in enumerate(CHARS):
                 n += 1
@@ -151,19 +237,29 @@ def stage_analyse():
         name = f[:-5]
         res = _jload(_p("scans", f))
         kind, found = res["kind"], res["found"]
-        acc = {}
+        acc, fired = {}, {}
         for sid, tid, si, ci in cells:
-            ok = wl.detected({"types": [tid]}, kind, found.get(sid, []))
+            rules = found.get(sid, [])
+            # a targeted value serves its rules' follow sets only (per_rule)
+            ok = not tid.startswith("TG:") and wl.detected({"types": [tid]}, kind, rules)
             acc.setdefault((tid, si), [False] * len(CHARS))[ci] = ok
-        per_type = {}
+            fired.setdefault((tid, si), [()] * len(CHARS))[ci] = tuple(rules)
+        per_type, per_rule = {}, {}
         for (tid, si), row in sorted(acc.items()):
+            # the follow set of each rule that fires on the canonical line,
+            # whatever type the value was generated for: by Proposition 1 a
+            # follow set belongs to a rule (see predict_by_rule)
+            for r in fired[(tid, si)][quote_i]:
+                per_rule.setdefault(r, []).append(
+                    {"type": tid, "si": si, "last": last[(tid, si)],
+                     "F": "".join("1" if r in f else "0" for f in fired[(tid, si)])})
             if not row[quote_i]:
                 continue  # not covered in the canonical line
             per_type.setdefault(tid, []).append(
                 {"si": si, "last": last[(tid, si)],
                  "F": "".join("1" if a else "0" for a in row)})
         out["scanners"][name] = {"covered_types": len(per_type), "per_type": per_type,
-                                 "wall_s": res.get("wall_s")}
+                                 "per_rule": per_rule, "wall_s": res.get("wall_s")}
     json.dump(out, sys.stdout, indent=None, sort_keys=True)
     sys.stdout.write("\n")
 
@@ -494,12 +590,53 @@ def predict_one(rows, follow, ends_in_hyphen, bs_rows=None):
     return "detect" if votes == {"1"} else "miss"
 
 
-def stage_predict(occ_path, bs_path=None):
+def predict_by_rule(rules, per_rule, bs_per_rule, follow, ends_in_hyphen):
+    """Fallback when the value's type has no follow set for this scanner. By
+    Proposition 1 a follow set belongs to a rule, so each rule that reports
+    the value in the canonical line is predicted from the battery samples it
+    fires on, whatever type they were generated for. The value is reported if
+    any of these rules reports it: 'detect' if one predicts detect, 'miss' if
+    all predict miss, otherwise the first reason none could be made."""
+    if not rules:
+        return "no_rule_in_canonical_line"
+    preds = [predict_one(per_rule.get(r, []), follow, ends_in_hyphen,
+                         None if bs_per_rule is None else bs_per_rule.get(r, []))
+             for r in rules]
+    if "detect" in preds:
+        return "detect"
+    if all(p == "miss" for p in preds):
+        return "miss"
+    return next(p for p in preds if p not in ("detect", "miss"))
+
+
+def _wild_control(name):
+    """Rules each scanner fired on each real value in the canonical line."""
+    path = os.path.join(os.environ.get("WILD_ROOT", "/home/user/rw/wild"),
+                        "scans", name + ".json")
+    res = _jload(path)
+    return res["kind"], res["control"]
+
+
+def _merge_rules(main, extra):
+    """per_rule of the battery plus per_rule of the rule-targeted battery."""
+    for name, m in extra.items():
+        if name in main:
+            pr = main[name].setdefault("per_rule", {})
+            for r, rows in m.get("per_rule", {}).items():
+                pr.setdefault(r, []).extend(rows)
+
+
+def stage_predict(occ_path, bs_path=None, tg_path=None, tg_bs_path=None):
     measured = _jload(_p("followsets.json"))["scanners"]
     bs = _jload(bs_path)["scanners"] if bs_path else {}
+    if tg_path:
+        _merge_rules(measured, _jload(tg_path)["scanners"])
+    if tg_bs_path:
+        _merge_rules(bs, _jload(tg_bs_path)["scanners"])
     out = {}
     for name, m in measured.items():
         cells, why = {}, {}
+        kind, control = _wild_control(name)
         for o in _occurrences(occ_path):
             res = o["outcomes"].get(name)
             if not res or res[0] != "1":
@@ -507,12 +644,22 @@ def stage_predict(occ_path, bs_path=None):
             rows = [r for t in o["types"] for r in m["per_type"].get(t, [])]
             bs_rows = ([r for t in o["types"] for r in bs[name]["per_type"].get(t, [])]
                        if name in bs else None)
-            p = predict_one(rows, o["follow"], o["ends_in_hyphen"], bs_rows)
+            basis = "by_type"
+            if rows:
+                p = predict_one(rows, o["follow"], o["ends_in_hyphen"], bs_rows)
+            else:
+                basis = "by_rule"
+                fired = control.get(f"s{int(o['id'][1:]):07d}", [])
+                rules = sorted(r for r in fired
+                               if wl.detected({"types": o["types"]}, kind, [r]))
+                p = predict_by_rule(rules, m.get("per_rule", {}),
+                                    bs[name].get("per_rule", {}) if name in bs else None,
+                                    o["follow"], o["ends_in_hyphen"])
             if p not in ("detect", "miss"):
-                why[p] = why.get(p, 0) + 1
+                why[f"{basis}/{p}"] = why.get(f"{basis}/{p}", 0) + 1
                 continue
             observed = "detect" if res[1] == "1" else "miss"
-            key = f"pred_{p}/obs_{observed}"
+            key = f"{basis}/pred_{p}/obs_{observed}"
             if p == "detect" and observed == "miss":
                 # what the paired interventions show (positions: control,
                 # line, file, follow, lead); '-' is no follow file (EOL)
@@ -564,7 +711,7 @@ def r2p_alphabet_check(occ_path):
     return out
 
 
-def stage_summary(multi_root, occ_path):
+def stage_summary(multi_root, occ_path, tg_root=None, tg_multi_root=None):
     """One value-free summary for the paper: battery sizes, the closed-form
     check, the strategy shapes and the prediction cells."""
     index = _jload(_p("index.json"))
@@ -581,6 +728,12 @@ def stage_summary(multi_root, occ_path):
         "shapes": _jload(_p("shapes.json")),
         "predict": _jload(_p("predict.json")),
         "r2p_following_character_misses": r2p_alphabet_check(occ_path),
+        "targeted": None if not tg_root else {
+            "n_targets": len(TARGETS) + 1,    # + the structurally built JWT
+            "n_files": sum(1 for r in _jload(os.path.join(tg_root, "index.json"))
+                           if r[0] != "last"),
+            "n_multi_files": sum(1 for r in _jload(os.path.join(tg_multi_root, "index.json"))
+                                 if r[0] != "last")},
         "covered_types": {k: v["covered_types"] for k, v in
                           _jload(_p("followsets.json"))["scanners"].items()},
     }
@@ -596,5 +749,5 @@ if __name__ == "__main__":
     stage = sys.argv[1] if len(sys.argv) > 1 else ""
     {"build": stage_build, "scan": lambda: stage_scan(sys.argv[2:] or None),
      "analyse": stage_analyse, "derive": stage_derive, "shapes": stage_shapes,
-     "predict": lambda: stage_predict(*sys.argv[2:4]),
-     "summary": lambda: stage_summary(*sys.argv[2:4]), "clean": stage_clean}[stage]()
+     "predict": lambda: stage_predict(*sys.argv[2:6]),
+     "summary": lambda: stage_summary(*sys.argv[2:6]), "clean": stage_clean}[stage]()

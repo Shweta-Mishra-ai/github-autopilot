@@ -589,23 +589,41 @@ def followsets(n):
         assert c.get("outside_alphabet", 0) == 0, (name, c)   # text: none outside
         n[f"fs.r2.{k}.inAlpha"] = th(c.get("in_alphabet", 0))
         n[f"fs.r2.{k}.noRule"] = th(c.get("no_table_rule", 0))
+    tg = s["targeted"]
+    n["fs.tg.rules"], n["fs.tg.files"] = str(tg["n_targets"]), th(tg["n_files"] + tg["n_multi_files"])
     n["fs.pred.configs"] = str(len(s["predict"]))
-    agg = {"pm": 0, "pmHit": 0, "pd": 0, "pdHit": 0, "abstain": 0}
+    bases = ("by_type", "by_rule")
+    agg = {b: {"pm": 0, "pmHit": 0, "pd": 0, "pdHit": 0} for b in bases + ("all",)}
+    agg_abstain, agg_why = 0, {}
     for name, p in s["predict"].items():
         k = WILD_TOOLS[name]
         c = p["cells"]
-        pm_hit = c.get("pred_miss/obs_miss", 0)
-        pm = pm_hit + c.get("pred_miss/obs_detect", 0)
-        pd_hit = c.get("pred_detect/obs_detect", 0)
-        lead = c.get("pred_detect/obs_miss/lead_restores", 0)
-        follow = c.get("pred_detect/obs_miss/follow_edit_restores", 0)
-        neither = c.get("pred_detect/obs_miss/neither_edit_restores", 0)
-        pd = pd_hit + lead + follow + neither
-        assert not [x for x in c if x.startswith("pred_detect/obs_miss/")
-                    and x.split("/")[2] not in ("lead_restores", "follow_edit_restores",
-                                                "neither_edit_restores")]
-        # text: every value predicted missed is missed, in every configuration
-        assert c.get("pred_miss/obs_detect", 0) == 0, name
+        assert all(x.split("/")[0] in bases for x in c), c
+        tot = {"pm": 0, "pmHit": 0, "pd": 0, "pdHit": 0, "lead": 0, "follow": 0, "neither": 0}
+        for b in bases:
+            pm_hit = c.get(f"{b}/pred_miss/obs_miss", 0)
+            # text: every value predicted missed is missed, in every
+            # configuration, whether predicted by type or by rule
+            assert c.get(f"{b}/pred_miss/obs_detect", 0) == 0, (name, b)
+            pd_hit = c.get(f"{b}/pred_detect/obs_detect", 0)
+            lead = c.get(f"{b}/pred_detect/obs_miss/lead_restores", 0)
+            follow = c.get(f"{b}/pred_detect/obs_miss/follow_edit_restores", 0)
+            neither = c.get(f"{b}/pred_detect/obs_miss/neither_edit_restores", 0)
+            assert not [x for x in c if x.startswith(f"{b}/pred_detect/obs_miss/")
+                        and x.split("/")[3] not in ("lead_restores", "follow_edit_restores",
+                                                    "neither_edit_restores")]
+            pd = pd_hit + lead + follow + neither
+            for key, val in (("pm", pm_hit), ("pmHit", pm_hit), ("pd", pd), ("pdHit", pd_hit),
+                             ("lead", lead), ("follow", follow), ("neither", neither)):
+                tot[key] += val
+            if name in FS_CURRENT:
+                for key, val in (("pm", pm_hit), ("pmHit", pm_hit), ("pd", pd), ("pdHit", pd_hit)):
+                    agg[b][key] += val
+                    agg["all"][key] += val
+            if b == "by_rule":
+                n[f"fs.pred.{k}.rule"] = th(pm_hit + pd)
+        pm, pm_hit, pd, pd_hit = tot["pm"], tot["pmHit"], tot["pd"], tot["pdHit"]
+        lead, follow, neither = tot["lead"], tot["follow"], tot["neither"]
         abstain = sum(p["no_prediction"].values())
         n[f"fs.pred.{k}.pm"], n[f"fs.pred.{k}.pmHit"] = th(pm), th(pm_hit)
         n[f"fs.pred.{k}.pmWrong"] = th(pm - pm_hit)
@@ -616,18 +634,34 @@ def followsets(n):
         n[f"fs.pred.{k}.n"], n[f"fs.pred.{k}.abstain"] = th(pm + pd), th(abstain)
         n[f"fs.pred.{k}.acc"] = pct((pm_hit + pd_hit) / (pm + pd)) if pm + pd else "---"
         for why, cnt in p["no_prediction"].items():
-            n[f"fs.pred.{k}.why.{why.replace('_', '')}"] = th(cnt)
+            n[f"fs.pred.{k}.why.{why.replace('_', '').replace('/', '.')}"] = th(cnt)
         if name == "trivy@0.77.0":
             assert neither == 0   # text: Trivy's are all lead- or follow-restored
         if name in FS_CURRENT:
-            for key, val in (("pm", pm), ("pmHit", pm_hit), ("pd", pd), ("pdHit", pd_hit),
-                             ("abstain", abstain)):
-                agg[key] += val
-    for key, val in agg.items():
-        n[f"fs.pred.cur.{key}"] = th(val)
-    n["fs.pred.cur.n"] = th(agg["pm"] + agg["pd"])
-    n["fs.pred.cur.pmPrec"] = pct(agg["pmHit"] / agg["pm"])
-    n["fs.pred.cur.pdPrec"] = pct(agg["pdHit"] / agg["pd"])
+            agg_abstain += abstain
+            for why, cnt in p["no_prediction"].items():
+                agg_why[why] = agg_why.get(why, 0) + cnt
+    for b, a in agg.items():
+        tag = {"by_type": "type.", "by_rule": "rule.", "all": ""}[b]
+        for key, val in a.items():
+            n[f"fs.pred.cur.{tag}{key}"] = th(val)
+        n[f"fs.pred.cur.{tag}n"] = th(a["pm"] + a["pd"])
+        n[f"fs.pred.cur.{tag}pmPrec"] = pct(a["pmHit"] / a["pm"]) if a["pm"] else "---"
+        n[f"fs.pred.cur.{tag}pdPrec"] = pct(a["pdHit"] / a["pd"])
+        # one-sided 95% upper bound on the share of predicted-missed values
+        # that are reported, none having been observed (rule of three)
+        if a["pm"]:
+            n[f"fs.pred.cur.{tag}pmLower"] = pct(1 - 3 / a["pm"])
+    n["fs.pred.cur.abstain"] = th(agg_abstain)
+    cur_cov = agg["all"]["pm"] + agg["all"]["pd"] + agg_abstain
+    n["fs.pred.cur.covered"] = th(cur_cov)
+    n["fs.pred.cur.share"] = pct((agg["all"]["pm"] + agg["all"]["pd"]) / cur_cov, 0)
+    n["fs.pred.cur.abstainNoFollow"] = th(sum(v for w, v in agg_why.items()
+                                              if w.endswith("no_follow_set")))
+    n["fs.pred.cur.abstainContinuation"] = th(sum(v for w, v in agg_why.items()
+                                                  if "depends_on_characters_after" in w))
+    n["fs.pred.cur.abstainAmbiguous"] = th(sum(v for w, v in agg_why.items()
+                                               if w.endswith("ambiguous")))
 
 
 # the unmodified current releases of the eight scanners with a release

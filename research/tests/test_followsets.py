@@ -137,6 +137,40 @@ class TestPredict:
         assert bf.predict_one([], "\\", False, [mixed]) == "depends_on_characters_after_backslash"
 
 
+class TestPredictByRule:
+    def row(self, chars, last="a"):
+        return {"last": last, "F": "".join("1" if bf.char_name(c) in chars else "0" for c in CH)}
+
+    def test_any_rule_detecting_suffices(self):
+        per_rule = {"zq-a": [self.row({'"'})], "zq-b": [self.row({")"})]}
+        assert bf.predict_by_rule(["zq-a", "zq-b"], per_rule, None, ")", False) == "detect"
+        assert bf.predict_by_rule(["zq-a"], per_rule, None, ")", False) == "miss"
+
+    def test_all_must_miss_for_a_miss(self):
+        per_rule = {"zq-a": [self.row({'"'})]}
+        # a rule without a follow set blocks a 'miss' prediction
+        assert bf.predict_by_rule(["zq-a", "zq-c"], per_rule, None, ")", False) == "no_follow_set"
+        assert bf.predict_by_rule([], per_rule, None, ")", False) == "no_rule_in_canonical_line"
+
+    def test_merge_rules(self):
+        main = {"s": {"per_rule": {"zq-a": [1]}}}
+        bf._merge_rules(main, {"s": {"per_rule": {"zq-a": [2], "zq-b": [3]}}, "t": {}})
+        assert main == {"s": {"per_rule": {"zq-a": [1, 2], "zq-b": [3]}}}
+
+
+def test_targeted_values_match_their_generators():
+    import re
+    got = dict(bf.targeted_types())
+    for tid, _key, gen in bf.TARGETS:
+        assert len(got[tid]) == bf.SAMPLES_PER_TYPE
+        assert all(re.fullmatch(gen, v, re.ASCII) for _k, v in got[tid])
+    # the narrowed rule the battery's older table missed
+    assert all(re.fullmatch(r"(?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z2-7]{16}", v)
+               for _k, v in got["TG:aws-access-token"])
+    head = got["TG:jwt"][0][1].split(".")[0]
+    assert head.startswith("eyJ")
+
+
 def test_table_rule_id():
     assert bf._table_rule_id("GL:zq-token") == "zq-token"
     assert bf._table_rule_id("KF:betterleaks.zq-token.2") == "zq-token"

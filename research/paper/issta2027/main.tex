@@ -113,6 +113,59 @@ and 8.30.1 rewrote it correctly and added escaped line breaks. Neither admits \c
 
 None of the four is wrong in isolation, and a test that writes each credential once, in quotes, ending in a letter, passes all four. The defects of this paper live in the difference.
 
+\subsection{Follow Sets}
+\label{sec:followsets}
+
+The four strategies can be compared exactly by asking which characters each lets stand after a credential.
+
+\begin{definition}[Follow set]
+For a scanner $S$, a credential type $t$ and a value $v$ of $t$ that $S$ reports in the canonical line \verb|cfg_value = "|$v$\verb|"|, the \emph{follow set} $F_S(t,v)$ is the set of characters $c$, with $\dashv$ for the end of the line, such that $S$ still reports $v$ as a credential of $t$ in the line \verb|cfg_value = "|$v\,c$.
+\end{definition}
+
+A covered value written before a character outside its follow set is missed because of that character and nothing else. For a rule of the form $P\,(S)\,E$---a leading part, the secret group $S$ with language $L$ and alphabet $A$, and an ending $E$---the follow set has a closed form.
+
+\begin{proposition}[Three ways to end a match]
+\label{prop:paths}
+On the line $\ell\,v\,c\,\dashv$ the rule reports a secret exactly when (i)~$S$ matches $v$ and $E$ matches at $c$, with $v$'s last character in view; (ii)~$S$ absorbs $c$---$v c \in L$---and $E$ matches at $\dashv$; or (iii)~$P$ consumes a prefix of $v$ and $S$ matches a window shifted to the right. Hence
+\[
+F(v) \;=\; T_v(E) \;\cup\; \{\, c : v c \in L \text{ and } E \text{ admits } \dashv \,\} \;\cup\; \mathit{Shift}(v),
+\]
+where $T_v(E)$, the \emph{ending set}, depends on $v$ only through its last character, and not at all unless $E$ contains \verb|\b|.
+\end{proposition}
+
+\begin{proof}
+The line ends after $c$, so a match of $S$ that starts where $v$ does ends at $|v|$ (case~i) or at $|v|+1$ (case~ii); any other match starts later (case~iii). $E$ reads from the end of $S$'s match; an assertion in $E$ can see one character before it, and only \verb|\b| does in these tables.
+\end{proof}
+
+Paths (ii) and (iii) report a string other than $v$, so the ending set is what a rule's author chooses. The four strategies give four ending sets, writing $w(x)$ for ``$x$ is a word character'' and counting $\dashv$ as a non-word position:
+\begin{center}
+\small
+\begin{tabular}{@{}ll@{}}
+\toprule
+Strategy & Ending set $T_v(E)$ \\
+\midrule
+terminator allowlist $Q$ & $Q \cup \{\dashv\}$, the same for every rule and value \\
+word boundary & $\{c : w(c) \neq w(\mathit{last}(v))\}$ \\
+required quotes & a subset of the quote characters \\
+alphabet complement & $(\Sigma \setminus A) \cup \{\dashv\}$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+Each defect class of this paper is a gap between an ending set and the characters real code puts after a credential. An allowlist leaves out whatever its author did not list. A word boundary after a value that ends in a non-word character admits only word characters, so a quote, a space or the line end defeats it---TruffleHog's hyphen defect; and when $A$ contains a non-word character such as \chr{-}, a word boundary after a value ending in a letter admits that character, so the rule reports a prefix of a longer credential. Required quotes admit nothing else.
+
+What should an ending admit? If it admits a character $c \in A$ and the credential in the text is in fact $v c\ldots$, the rule reports the truncated $v$. Call an ending \emph{non-truncating} if $T_v(E) \cap A = \emptyset$ for every $v$.
+
+\begin{proposition}[The complement is the largest non-truncating ending]
+\label{prop:r2}
+For every non-truncating ending $E$, $T_v(E) \subseteq (\Sigma \setminus A) \cup \{\dashv\}$, and the alphabet complement attains the bound for every $v$.
+\end{proposition}
+
+\begin{proof}
+$T_v(E) \cap A = \emptyset$ gives the inclusion; the complement's ending set is the right-hand side by construction.
+\end{proof}
+
+The bound is simple, but it says something testable: once a rule ends in its alphabet's complement (the repair R2P of \S\ref{sec:rq4}), every miss left for want of the following character is a miss after a character of the credential's own alphabet, which no non-truncating ending can recover. Section~\ref{sec:rq2} measures every follow set on the scanners' binaries and checks Proposition~\ref{prop:paths} against them; \S\ref{sec:rq1} uses the follow sets to predict, before looking at a real line, which real values a scanner will miss.
+
 % ════════════════════════════════════════════════════════════════════════
 \section{Method}
 \label{sec:method}

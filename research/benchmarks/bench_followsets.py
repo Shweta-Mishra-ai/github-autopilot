@@ -16,7 +16,12 @@ unchanged, and every scanner configuration of the real-value study is run as
 a binary, so the follow sets carry no regex-translation error. Results hold
 follow sets and the class of each sample's last character, never a value.
 
-Stages:  build | scan [names...] | analyse > results/followsets.json | clean
+Stages:  build | scan [names...] | analyse > $FOLLOW_ROOT/followsets.json
+         | derive > derive.json | shapes > shapes.json
+         | predict OCCURRENCES.jsonl.gz MULTI/followsets.json > predict.json
+         | summary MULTI_ROOT OCCURRENCES > results/followsets_summary.json | clean
+Batteries: FOLLOW_SET unset (one following character) or 'multi' (a backslash
+         or '%' and what follows it), each under its own FOLLOW_ROOT.
 Root:    FOLLOW_ROOT (default /home/user/rw/followsets)
 """
 from __future__ import annotations
@@ -50,6 +55,29 @@ if os.environ.get("FOLLOW_SET") == "multi":
     CHARS = [x for v in MULTI.values() for x in v] + ['"']   # '"': canonical, for coverage
 
 
+def _jload(path):
+    with open(path) as fh:
+        return json.load(fh)
+
+
+def _jdump(obj, path):
+    with open(path, "w") as fh:
+        json.dump(obj, fh)
+
+
+def _occurrences(path):
+    import gzip
+    with gzip.open(path, "rt") as fh:
+        for line in fh:
+            yield json.loads(line)
+
+
+def _tload(path):
+    import tomllib
+    with open(path, "rb") as fh:
+        return tomllib.load(fh)
+
+
 def _p(*parts):
     return os.path.join(ROOT, *parts)
 
@@ -65,7 +93,7 @@ def line_for(key, value, c):
 def battery_types():
     """The battery's label-matched, provider-named types, generated exactly as
     the battery generates them (seeded, same call order)."""
-    per_type = json.load(open(wl.MULTITOOL))["per_type"]
+    per_type = _jload(wl.MULTITOOL)["per_type"]
     types = [t for t in wl.all_types() if t["id"] in per_type
              and per_type[t["id"]]["provider"] != "generic"]
     random.seed(bm.SEED + 11)
@@ -91,7 +119,7 @@ def stage_build():
                 index.append([sid, tid, si, ci])
             # the sample's last character, as a class: what a word boundary sees
             index.append(["last", tid, si, wl.follow_class(v[-1])])
-    json.dump(index, open(_p("index.json"), "w"))
+    _jdump(index, _p("index.json"))
     print(f"built {n} files", file=sys.stderr)
 
 
@@ -106,14 +134,14 @@ def stage_scan(only=None):
             continue
         t0 = time.perf_counter()
         found = run(_p("tree"), "control")
-        json.dump({"kind": kind, "found": {s: sorted(r) for s, r in found.items() if r},
-                   "wall_s": round(time.perf_counter() - t0, 1)}, open(out, "w"))
+        _jdump({"kind": kind, "found": {s: sorted(r) for s, r in found.items() if r},
+                "wall_s": round(time.perf_counter() - t0, 1)}, out)
         print(f"{name}: {len(found)} files with findings "
               f"({time.perf_counter() - t0:.0f}s)", file=sys.stderr)
 
 
 def stage_analyse():
-    index = json.load(open(_p("index.json")))
+    index = _jload(_p("index.json"))
     last = {(tid, si): cls for tag, tid, si, cls in index if tag == "last"}
     cells = [(sid, tid, si, ci) for sid, tid, si, ci in index if sid != "last"]
     quote_i = CHARS.index('"')
@@ -121,7 +149,7 @@ def stage_analyse():
            "samples_per_type": SAMPLES_PER_TYPE, "scanners": {}}
     for f in sorted(os.listdir(_p("scans"))):
         name = f[:-5]
-        res = json.load(open(_p("scans", f)))
+        res = _jload(_p("scans", f))
         kind, found = res["kind"], res["found"]
         acc = {}
         for sid, tid, si, ci in cells:
@@ -271,15 +299,14 @@ def ending_set(regex):
 def stage_derive():
     """Compare every measured F of a Gitleaks-lineage configuration with the
     closed form. Values are regenerated (seeded) only in memory."""
-    import tomllib
-    measured = json.load(open(_p("followsets.json")))["scanners"]
+    measured = _jload(_p("followsets.json"))["scanners"]
     samples = dict(battery_types())
     out = {}
     for name, src in TABLES.items():
         path = os.environ.get(src, src)
         if name not in measured or not os.path.exists(path):
             continue
-        rules = {r["id"]: r.get("regex") for r in tomllib.load(open(path, "rb"))["rules"]}
+        rules = {r["id"]: r.get("regex") for r in _tload(path)["rules"]}
         agree2 = agree = differ = uncompiled = no_rule = shifted_pairs = 0
         diffs, differ_rules, shift_rules = {}, set(), set()
         for tid, rows in measured[name]["per_type"].items():
@@ -303,7 +330,7 @@ def stage_derive():
                     continue
                 differ += 1
                 differ_rules.add(rid)
-                for ci, (x, y) in enumerate(zip(three[0], row["F"])):
+                for ci, (x, y) in enumerate(zip(three[0], row["F"], strict=True)):
                     if x != y:
                         k = f"{char_name(CHARS[ci])}:{'derived' if x == '1' else 'measured'}_only"
                         diffs[k] = diffs.get(k, 0) + 1
@@ -330,14 +357,18 @@ def _word(c):
     return bool(c) and (c.isascii() and (c.isalnum() or c == "_"))
 
 
-def _absorbed_worker(jobs, results):
-    for key, secret_py, value in iter(jobs.get, None):
+def _absorbed_worker(items, conn):
+    # Connection.send writes synchronously; an mp.Queue would hand the result
+    # to a feeder thread that cannot run while the next match holds the GIL
+    # inside the regex engine, so a finished item would look unfinished.
+    for key, secret_py, value in items:
         try:
             srx = re.compile(secret_py)
-            results.put((key, sorted(i for i, c in enumerate(CHARS)
-                                     if c and srx.fullmatch(value + c))))
+            res = sorted(i for i, c in enumerate(CHARS) if c and srx.fullmatch(value + c))
         except re.error:
-            results.put((key, "uncompiled"))
+            res = "uncompiled"
+        conn.send((key, res))
+    conn.close()
 
 
 def absorbed_sets(items, timeout=10.0):
@@ -347,27 +378,22 @@ def absorbed_sets(items, timeout=10.0):
     process that is killed and restarted past an item that takes longer than
     `timeout`; such an item is recorded as 'timeout', never guessed."""
     import multiprocessing as mp
-    import queue
     out, pending = {}, list(items)
     while pending:
-        jobs, results = mp.Queue(), mp.Queue()
-        proc = mp.Process(target=_absorbed_worker, args=(jobs, results), daemon=True)
+        recv, send = mp.Pipe(duplex=False)
+        proc = mp.Process(target=_absorbed_worker, args=(pending, send), daemon=True)
         proc.start()
+        send.close()
         for it in pending:
-            jobs.put(it)
-        jobs.put(None)
-        done = 0
-        for it in pending:
-            try:
-                key, res = results.get(timeout=timeout)
-            except queue.Empty:
+            if not recv.poll(timeout):
                 out[it[0]] = "timeout"   # the item being matched when time ran out
                 proc.kill()
                 break
+            key, res = recv.recv()
+            assert key == it[0]
             out[key] = res
-            done += 1
-        else:
-            proc.join()
+        proc.join()
+        recv.close()
         pending = [it for it in pending if it[0] not in out]
     return out
 
@@ -400,7 +426,7 @@ def shape_of(F, value, absorbed, alpha):
 def stage_shapes():
     sys.path.insert(0, os.path.join(HERE, "..", "repair"))
     import repair_gitleaks as rg
-    measured = json.load(open(_p("followsets.json")))["scanners"]
+    measured = _jload(_p("followsets.json"))["scanners"]
     samples = dict(battery_types())
     secrets = {t["id"]: t["secret"] for t in wl.all_types()}
     needed = sorted({(tid, row["si"]) for m in measured.values()
@@ -469,14 +495,12 @@ def predict_one(rows, follow, ends_in_hyphen, bs_rows=None):
 
 
 def stage_predict(occ_path, bs_path=None):
-    import gzip
-    measured = json.load(open(_p("followsets.json")))["scanners"]
-    bs = json.load(open(bs_path))["scanners"] if bs_path else {}
+    measured = _jload(_p("followsets.json"))["scanners"]
+    bs = _jload(bs_path)["scanners"] if bs_path else {}
     out = {}
     for name, m in measured.items():
         cells, why = {}, {}
-        for line in gzip.open(occ_path, "rt"):
-            o = json.loads(line)
+        for o in _occurrences(occ_path):
             res = o["outcomes"].get(name)
             if not res or res[0] != "1":
                 continue                    # not covered in the canonical line
@@ -490,9 +514,76 @@ def stage_predict(occ_path, bs_path=None):
             observed = "detect" if res[1] == "1" else "miss"
             key = f"pred_{p}/obs_{observed}"
             if p == "detect" and observed == "miss":
-                key += "/lead_restores" if res[4] == "1" else "/lead_does_not_restore"
+                # what the paired interventions show (positions: control,
+                # line, file, follow, lead); '-' is no follow file (EOL)
+                key += ("/lead_restores" if res[4] == "1" else
+                        "/follow_edit_restores" if res[3] == "1" else
+                        "/neither_edit_restores")
             cells[key] = cells.get(key, 0) + 1
         out[name] = {"cells": dict(sorted(cells.items())), "no_prediction": why}
+    json.dump(out, sys.stdout, indent=1, sort_keys=True)
+    sys.stdout.write("\n")
+
+
+def _table_rule_id(type_id):
+    """A battery type's rule in a Gitleaks-lineage table: GL:<id>, or a
+    Kingfisher type imported from Betterleaks, KF:betterleaks.<id>[.<n>]."""
+    src, rid = type_id.split(":", 1)
+    if src == "KF" and rid.startswith("betterleaks."):
+        return re.sub(r"\.\d+$", "", rid[len("betterleaks."):])
+    return rid if src == "GL" else None
+
+
+def r2p_alphabet_check(occ_path):
+    """Proposition 2 on real values: for each R2P configuration, the misses
+    the following character causes (the follow edit restores them), and
+    whether that character lies in the alphabet of the rule's secret group."""
+    sys.path.insert(0, os.path.join(HERE, "..", "repair"))
+    import repair_gitleaks as rg
+    originals = {"gitleaks@8.30.1+R2P": TABLES["gitleaks@8.30.1"],
+                 "betterleaks@1.10.1+R2P": TABLES["betterleaks@1.10.1"]}
+    out = {}
+    for name, table in originals.items():
+        rules = {r["id"]: r.get("regex") for r in _tload(table)["rules"]}
+        counts = {}
+        for o in _occurrences(occ_path):
+            res = o["outcomes"][name]
+            if res[:2] != "10" or res[3] != "1":
+                continue
+            verdicts = set()
+            for t in o["types"]:
+                rid = _table_rule_id(t)
+                if rid and rules.get(rid):
+                    rx = rules[rid]
+                    alpha = rg.alphabet(rg.secret_of(rx), rx.startswith("(?i)"))
+                    verdicts.add(o["follow"] in alpha)
+            k = ("no_table_rule" if not verdicts else
+                 "in_alphabet" if True in verdicts else "outside_alphabet")
+            counts[k] = counts.get(k, 0) + 1
+        out[name] = counts
+    return out
+
+
+def stage_summary(multi_root, occ_path):
+    """One value-free summary for the paper: battery sizes, the closed-form
+    check, the strategy shapes and the prediction cells."""
+    index = _jload(_p("index.json"))
+    cells = [r for r in index if r[0] != "last"]
+    m_index = _jload(os.path.join(multi_root, "index.json"))
+    out = {
+        "n_types": len({r[1] for r in cells}),
+        "samples_per_type": SAMPLES_PER_TYPE,
+        "n_followers": len(CHARS),
+        "n_files": len(cells),
+        "n_multi_files": sum(1 for r in m_index if r[0] != "last"),
+        "multi_followers": MULTI,
+        "derive": _jload(_p("derive.json")),
+        "shapes": _jload(_p("shapes.json")),
+        "predict": _jload(_p("predict.json")),
+        "r2p_following_character_misses": r2p_alphabet_check(occ_path),
+        "covered_types": {k: v["covered_types"] for k, v in
+                          _jload(_p("followsets.json"))["scanners"].items()},
+    }
     json.dump(out, sys.stdout, indent=1, sort_keys=True)
     sys.stdout.write("\n")
 
@@ -505,4 +596,5 @@ if __name__ == "__main__":
     stage = sys.argv[1] if len(sys.argv) > 1 else ""
     {"build": stage_build, "scan": lambda: stage_scan(sys.argv[2:] or None),
      "analyse": stage_analyse, "derive": stage_derive, "shapes": stage_shapes,
-     "predict": lambda: stage_predict(*sys.argv[2:4]), "clean": stage_clean}[stage]()
+     "predict": lambda: stage_predict(*sys.argv[2:4]),
+     "summary": lambda: stage_summary(*sys.argv[2:4]), "clean": stage_clean}[stage]()

@@ -542,9 +542,104 @@ def wild(n):
         n[f"w.buildDiff.{WILD_TOOLS.get(name, name)}"] = th(sum(per_cond.values()))
 
 
+# ── follow sets (bench_followsets.py) ───────────────────────────────────────
+def followsets(n):
+    s = load("followsets_summary.json")
+    if not s:
+        return
+    n["fs.types"], n["fs.samples"] = th(s["n_types"]), str(s["samples_per_type"])
+    n["fs.followers"], n["fs.files"] = str(s["n_followers"]), th(s["n_files"])
+    n["fs.multiFiles"] = th(s["n_multi_files"])
+    n["fs.multiVariants"] = str(sum(len(v) for v in s["multi_followers"].values()))
+
+    # closed form (Proposition 1) against the binaries, Gitleaks lineage
+    d = s["derive"]
+    tot = lambda k: sum(v[k] for v in d.values())  # noqa: E731
+    n["fs.cf.configs"] = str(len(d))
+    n["fs.cf.n"], n["fs.cf.agree"] = th(tot("n")), th(tot("agree"))
+    n["fs.cf.pathsTwo"] = th(tot("agree_paths_i_ii"))
+    n["fs.cf.differ"] = th(tot("differ"))
+    assert tot("uncompiled") == 0
+    shift_rules = sorted({r for v in d.values() for r in v["shift_rules"]})
+    n["fs.cf.shiftRules"] = str(len(shift_rules))
+    differ_rules = sorted({r for v in d.values() for r in v["differ_rules"]})
+    # text: the only disagreement is one sibling rule of the same provider
+    assert differ_rules == ["twitter-access-token"] and tot("differ") == 1, differ_rules
+    for name, v in d.items():
+        k = WILD_TOOLS[name]
+        n[f"fs.cf.{k}.n"], n[f"fs.cf.{k}.agree"] = th(v["n"]), th(v["agree"])
+
+    # strategy shapes of the measured follow sets
+    for name, counts in s["shapes"].items():
+        if name.startswith("_"):
+            continue
+        k = WILD_TOOLS[name]
+        rows = sum(counts.values())
+        n[f"fs.shape.{k}.n"] = th(rows)
+        for shape, c in counts.items():
+            key = shape.replace("_", "")
+            n[f"fs.shape.{k}.{key}"] = th(c)
+            n[f"fs.shape.{k}.{key}.share"] = pct(c / rows, 0)
+    n["fs.shape.undetermined"] = th(len(s["shapes"].get("_undetermined", {})))
+
+    # prediction of real-value outcomes from the follow sets
+    # Proposition 2 on real values: R2P's following-character misses
+    for name, c in s["r2p_following_character_misses"].items():
+        k = WILD_TOOLS[name]
+        assert c.get("outside_alphabet", 0) == 0, (name, c)   # text: none outside
+        n[f"fs.r2.{k}.inAlpha"] = th(c.get("in_alphabet", 0))
+        n[f"fs.r2.{k}.noRule"] = th(c.get("no_table_rule", 0))
+    n["fs.pred.configs"] = str(len(s["predict"]))
+    agg = {"pm": 0, "pmHit": 0, "pd": 0, "pdHit": 0, "abstain": 0}
+    for name, p in s["predict"].items():
+        k = WILD_TOOLS[name]
+        c = p["cells"]
+        pm_hit = c.get("pred_miss/obs_miss", 0)
+        pm = pm_hit + c.get("pred_miss/obs_detect", 0)
+        pd_hit = c.get("pred_detect/obs_detect", 0)
+        lead = c.get("pred_detect/obs_miss/lead_restores", 0)
+        follow = c.get("pred_detect/obs_miss/follow_edit_restores", 0)
+        neither = c.get("pred_detect/obs_miss/neither_edit_restores", 0)
+        pd = pd_hit + lead + follow + neither
+        assert not [x for x in c if x.startswith("pred_detect/obs_miss/")
+                    and x.split("/")[2] not in ("lead_restores", "follow_edit_restores",
+                                                "neither_edit_restores")]
+        # text: every value predicted missed is missed, in every configuration
+        assert c.get("pred_miss/obs_detect", 0) == 0, name
+        abstain = sum(p["no_prediction"].values())
+        n[f"fs.pred.{k}.pm"], n[f"fs.pred.{k}.pmHit"] = th(pm), th(pm_hit)
+        n[f"fs.pred.{k}.pmWrong"] = th(pm - pm_hit)
+        n[f"fs.pred.{k}.pd"], n[f"fs.pred.{k}.pdHit"] = th(pd), th(pd_hit)
+        n[f"fs.pred.{k}.pdMiss"] = th(lead + follow + neither)
+        n[f"fs.pred.{k}.pdLead"], n[f"fs.pred.{k}.pdFollow"] = th(lead), th(follow)
+        n[f"fs.pred.{k}.pdNeither"] = th(neither)
+        n[f"fs.pred.{k}.n"], n[f"fs.pred.{k}.abstain"] = th(pm + pd), th(abstain)
+        n[f"fs.pred.{k}.acc"] = pct((pm_hit + pd_hit) / (pm + pd)) if pm + pd else "---"
+        for why, cnt in p["no_prediction"].items():
+            n[f"fs.pred.{k}.why.{why.replace('_', '')}"] = th(cnt)
+        if name == "trivy@0.77.0":
+            assert neither == 0   # text: Trivy's are all lead- or follow-restored
+        if name in FS_CURRENT:
+            for key, val in (("pm", pm), ("pmHit", pm_hit), ("pd", pd), ("pdHit", pd_hit),
+                             ("abstain", abstain)):
+                agg[key] += val
+    for key, val in agg.items():
+        n[f"fs.pred.cur.{key}"] = th(val)
+    n["fs.pred.cur.n"] = th(agg["pm"] + agg["pd"])
+    n["fs.pred.cur.pmPrec"] = pct(agg["pmHit"] / agg["pm"])
+    n["fs.pred.cur.pdPrec"] = pct(agg["pdHit"] / agg["pd"])
+
+
+# the unmodified current releases of the eight scanners with a release
+FS_CURRENT = ("gitleaks@8.30.1", "betterleaks@1.10.1", "kingfisher@2.20.0", "trivy@0.77.0",
+              "trufflehog@3.100.1", "noseyparker@0.24.0", "secretlint@14.1.0",
+              "detectsecrets@1.5.0")
+
+
 def generate():
     n = {}
-    for f in (battery, fulltable, realcode, repairs, repairs_current, current, fixtures_and_baseline, wild):
+    for f in (battery, fulltable, realcode, repairs, repairs_current, current, fixtures_and_baseline, wild,
+              followsets):
         f(n)
     lines = ["% Generated by make_numbers.py from results/; do not edit."]
     for k in sorted(n):

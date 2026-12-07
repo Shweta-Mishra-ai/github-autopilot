@@ -1297,6 +1297,37 @@ def stage_analyse():
     print(json.dumps(out, indent=2))
 
 
+SEARCH_DATES = "2026-12-02 to 2026-12-03"
+
+
+def stage_corpus_stats(dest):
+    """Aggregate counts of corpus construction (search, fetch, extract) for
+    the paper: no value, no repository, no path."""
+    log = [json.loads(line) for line in open(_p("search_log.jsonl"))]
+    ok_pages = {(r["prefix"], r["page"]) for r in log if not r.get("error")}
+    err_pages = {(r["prefix"], r["page"]) for r in log if r.get("error")}
+    man = [json.loads(line) for line in open(_p("manifest.jsonl"))]
+    status = json.load(open(_p("fetch_status.json")))["per_blob"]
+    ex = json.load(open(_p("extract_status.json")))
+    out = {"design": "Corpus construction of the real-value study (bench_wild_literals.py "
+                     "search/fetch/extract), aggregate counts only",
+           "search_date": SEARCH_DATES,
+           "n_prefixes_searched": len({r["prefix"] for r in log}),
+           "n_search_requests": len(log),
+           "n_search_errors": sum(1 for r in log if r.get("error")),
+           "n_search_pages_unresolved": len(err_pages - ok_pages),
+           "max_pages_per_prefix": max(r["page"] for r in log),
+           "n_files_in_manifest": len(man),
+           "n_repositories_in_manifest": len({r["repo"] for r in man}),
+           "fetch_status": dict(Counter(status.get(r["blob"], "missing") for r in man)),
+           "extract": {"n_occurrences_before_directive_exclusion": ex["n_occurrences"],
+                       "skipped": ex["skipped"],
+                       "n_files_with_occurrence": ex["n_files_with_occurrence"]}}
+    with open(dest, "w") as fh:
+        json.dump(out, fh, indent=1, sort_keys=False)
+        fh.write("\n")
+
+
 def stage_export(dest):
     """Per-occurrence records for re-analysis, safe to publish: no value, no
     hash of one, and no repository, commit, path or line number -- nothing
@@ -1342,7 +1373,8 @@ if __name__ == "__main__":
     fns = {"search": stage_search, "fetch": stage_fetch, "extract": stage_extract,
            "build": stage_build, "analyse": stage_analyse, "clean": stage_clean,
            "scan": lambda: stage_scan(sys.argv[2:] or None),
-           "export": lambda: stage_export(sys.argv[2])}
+           "export": lambda: stage_export(sys.argv[2]),
+           "corpus-stats": lambda: stage_corpus_stats(sys.argv[2])}
     if stage not in fns:
         sys.exit(__doc__)
     fns[stage]()

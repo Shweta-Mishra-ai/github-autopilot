@@ -504,14 +504,39 @@ def wild(n):
         if rep in rvb:
             n[f"w.{WILD_TOOLS[rep]}.recoveredShare"] = pct(
                 rvb[rep]["line"]["gained"] / w["tools"][[k for k, v in WILD_TOOLS.items() if v == base_key][0]]["context_misses"], 0)
+    for key in ("GLc", "BLc", "KFc"):   # the intro: "restores all but k"
+        n[f"w.{key}.notRestored"] = th(int(n[f"w.{key}.restored.n"].replace("{,}", ""))
+                                       - int(n[f"w.{key}.restored.k"].replace("{,}", "")))
+    for name, key in (("gitleaks@8.30.1+R", "GLcR"), ("gitleaks@8.30.1+R2P", "GLcR2"),
+                      ("betterleaks@1.10.1+R2P", "BLcR2"), ("noseyparker@0.24.0", "NP")):
+        cause = w["tools"][name]["cause_of_context_misses"]
+        # the text: every miss left is due either to the following character or to the text before the value
+        assert set(cause) <= {"following_character", "text_before_value", "value_ends_line_lead_restores"}, (name, cause)
+        n[f"w.{key}.missBefore"] = th(cause.get("text_before_value", 0) + cause.get("value_ends_line_lead_restores", 0))
+    assert n["w.GLcR.missBefore"] == n["w.GLcR2.missBefore"], "text: R2P leaves 'the same' text-before misses as R1P"
     th_rep = w["repair_vs_base"].get("trufflehog@3.100.1+R")
     if th_rep:   # the text says: every value the TruffleHog repair adds ends in a hyphen
         assert set(th_rep["control"]["gained_by"]) == {"hyphen"}, th_rep
-    # the text: the one-character edit never costs a detection; the canonical
-    # prefix costs one only for detect-secrets
+    # the text: the one-character edit never costs a detection except to the
+    # scanners that require quotes (Trivy, AP) and detect-secrets, where every
+    # loss is a quoted value whose closing quote it replaces (checked from the
+    # published records); the canonical prefix costs one only for detect-secrets
+    quote_dependent = {"trivy@0.77.0", "autopilot@38b2013", "autopilot@current", "detectsecrets@1.5.0"}
+    recs = recs if os.path.exists(rp) else None   # the published records, read above
+    if recs is not None:   # the text: Trivy's real misses are mostly values not enclosed in quotes
+        tv = [r for r in recs if r["outcomes"]["trivy@0.77.0"][:2] == "10"]
+        unq = sum(not (r["precede"] == "quote" and r["follow"] == "quote") for r in tv)
+        assert len(tv) == w["tools"]["trivy@0.77.0"]["context_misses"]
+        n["w.TVc.missUnquoted"], n["w.TVc.missQuoted"] = th(unq), th(len(tv) - unq)
+        assert unq > (len(tv) - unq) * 4, "text: most of Trivy's misses are unquoted"
     for name, t in w["tools"].items():
         se = t["intervention_side_effects"]
-        assert se["follow_edit_loses_a_line_detection"] == 0, name
+        assert se["follow_edit_loses_a_line_detection"] == 0 or name in quote_dependent, name
+        if recs is not None and name in quote_dependent:
+            lost = [r for r in recs if r["outcomes"].get(name, "")[:2] == "11"
+                    and r["outcomes"][name][3] == "0" and not r["suppression_directive"]]
+            assert len(lost) == se["follow_edit_loses_a_line_detection"], name
+            assert all(r["follow"] == "quote" and r["precede"] == "quote" for r in lost), name
         assert se["lead_swap_loses_a_line_detection"] == 0 or name == "detectsecrets@1.5.0", name
     for name, per_cond in w.get("build_vs_release", {}).items():
         n[f"w.buildDiff.{WILD_TOOLS.get(name, name)}"] = th(sum(per_cond.values()))

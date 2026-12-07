@@ -1,26 +1,31 @@
 {
-  "design": "Corpus construction of the real-value study (bench_wild_literals.py search/fetch/extract), aggregate counts only",
-  "search_date": "2026-12-02",
-  "n_prefixes_searched": 240,
-  "n_search_requests": 566,
-  "n_search_errors": 0,
-  "max_pages_per_prefix": 4,
-  "n_files_in_manifest": 35299,
-  "n_repositories_in_manifest": 25541,
-  "fetch_status": {
-    "cached": 18095,
-    "http_404": 3,
-    "ok": 17201
+ "design": "Corpus construction of the real-value study (bench_wild_literals.py search/fetch/extract), aggregate counts only",
+ "search_date": "2026-12-02 to 2026-12-03",
+ "n_prefixes_searched": 240,
+ "n_search_requests": 2131,
+ "n_search_errors": 35,
+ "n_search_pages_unresolved": 13,
+ "max_pages_per_prefix": 10,
+ "n_files_in_manifest": 111666,
+ "n_repositories_in_manifest": 73609,
+ "fetch_status": {
+  "cached": 68788,
+  "http_404": 19,
+  "ok": 42859
+ },
+ "extract": {
+  "n_occurrences_before_directive_exclusion": 41535,
+  "skipped": {
+   "keyword:keyword_gap_not_an_assignment": 87159,
+   "long_line": 21966,
+   "followed_by_alnum": 2258,
+   "two_literals_one_provider": 2507,
+   "keyword:identifier_does_not_name_provider": 2219,
+   "keyword:followed_by_alnum": 1591,
+   "not_fetched": 19,
+   "binary": 9,
+   "keyword:two_literals_one_provider": 4
   },
-  "extract": {
-    "n_occurrences_before_directive_exclusion": 16172,
-    "skipped": {
-      "followed_by_alnum": 1191,
-      "long_line": 3209,
-      "two_literals_one_provider": 1285,
-      "not_fetched": 3,
-      "binary": 1
-    },
-    "n_files_with_occurrence": 4525
-  }
+  "n_files_with_occurrence": 12814
+ }
 }

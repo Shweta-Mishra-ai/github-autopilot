@@ -197,3 +197,50 @@ class TestInTheReview:
         the pipeline retries failed sections, and would then never retry."""
         with pytest.raises(SectionUnavailable):
             _review({"files": [{"file": "invented.py", "summary": "x", "issues": []}]})
+
+
+class TestStringsAndCommentsAreNotCode:
+    """The rules read code only. Text that mentions a call is not a call."""
+
+    @staticmethod
+    def _found(*added: str) -> list[tuple[str, int]]:
+        body = "".join(f"+{line}\n" for line in added)
+        return [
+            (f.rule, f.line) for f in check_patch("a.py", f"@@ -0,0 +1,{len(added)} @@\n{body}")
+        ]
+
+    def test_call_in_a_docstring_example_is_not_reported(self):
+        assert (
+            self._found(
+                "def fetch(url):",
+                '    """Fetch a page.',
+                "",
+                "        requests.get(url)",
+                '    """',
+                "    return fetch_page(url)",
+            )
+            == []
+        )
+
+    def test_call_in_a_string_is_not_reported(self):
+        assert self._found('HELP = "call requests.get(url) with a timeout"') == []
+        assert self._found("HELP = 'pass verify=False to requests.get(u)'") == []
+
+    def test_call_in_a_comment_is_not_reported(self):
+        assert self._found("x = 1  # requests.get(url) would hang here") == []
+
+    def test_hash_inside_a_string_does_not_hide_a_later_call(self):
+        assert self._found('sep = "#"; r = requests.get(url)') == [("http-call-without-timeout", 1)]
+
+    def test_timeout_inside_a_url_is_not_a_timeout_argument(self):
+        assert self._found('r = requests.get("https://h/?timeout=3")') == [
+            ("http-call-without-timeout", 1)
+        ]
+
+    def test_code_after_a_closing_docstring_is_still_checked(self):
+        assert self._found('x = """a', "requests.get(u) is text", '"""; requests.get(v)') == [
+            ("http-call-without-timeout", 3)
+        ]
+
+    def test_prefixed_strings_are_text_too(self):
+        assert self._found("msg = f'requests.get({u})'", "raw = rb'requests.get(u)'") == []

@@ -1525,8 +1525,8 @@
       "id": "app.handlers.pull_request.rule_checks",
       "path": "app/handlers/pull_request/rule_checks.py",
       "layer": "handlers",
-      "loc": 178,
-      "functions": 4,
+      "loc": 245,
+      "functions": 5,
       "classes": 1,
       "is_package": false,
       "fan_in": 2,
@@ -1763,8 +1763,8 @@
       "id": "app.security.enhanced_secrets",
       "path": "app/security/enhanced_secrets.py",
       "layer": "security",
-      "loc": 1193,
-      "functions": 28,
+      "loc": 1281,
+      "functions": 30,
       "classes": 2,
       "is_package": false,
       "fan_in": 5,
@@ -3965,7 +3965,7 @@
   "stats": {
     "modules": 107,
     "edges": 416,
-    "total_loc": 30536,
+    "total_loc": 30691,
     "layers": [
       "ai",
       "core",
@@ -3998,7 +3998,7 @@
       },
       {
         "id": "app.security.enhanced_secrets",
-        "loc": 1193,
+        "loc": 1281,
         "fan_in": 5,
         "fan_out": 0
       },

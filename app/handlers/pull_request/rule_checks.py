@@ -101,15 +101,82 @@ def _call_args(rows: list[str], numbers: list[int], start: int, col: int) -> str
     return None
 
 
+_STRING_PREFIX = re.compile(r"[rRbBuUfF]{0,2}$")
+
+
+def _code_only(rows: list[str], numbers: list[int]) -> list[str]:
+    """
+    Each row with string literals (quotes included) and comments blanked to
+    spaces, so columns are unchanged and only code is left to match.
+
+    The rules used to search the raw line with only a `#` split off, so
+    `requests.get(url)` written in a docstring's usage example or in a help
+    string was reported as a call without a timeout, and a `#` inside a string
+    (`"#"` or a URL fragment) cut off a real call later on the line.
+
+    A triple-quoted string is followed onto the next row while rows are
+    consecutive lines; at a gap between hunks the state is unknown and is
+    reset to code, which is what the rules assumed before.
+    """
+    out: list[str] = []
+    quote = ""
+    for r, text in enumerate(rows):
+        if r and numbers[r] != numbers[r - 1] + 1:
+            quote = ""
+        buf = list(text)
+        i = 0
+        while i < len(text):
+            if quote:
+                if text[i] == "\\":
+                    buf[i : i + 2] = [" "] * len(buf[i : i + 2])
+                    i += 2
+                    continue
+                if text.startswith(quote, i):
+                    buf[i : i + len(quote)] = [" "] * len(quote)
+                    i += len(quote)
+                    quote = ""
+                    continue
+                buf[i] = " "
+                i += 1
+                continue
+            ch = text[i]
+            if ch == "#":
+                buf[i:] = [" "] * (len(text) - i)
+                break
+            if ch in "\"'":
+                quote = text[i : i + 3] if text[i : i + 3] in ('"""', "'''") else ch
+                # Blank a string prefix too (f"", rb''), so it is not left as a
+                # stray name next to the call.
+                m = _STRING_PREFIX.search(text, 0, i)
+                start = (
+                    m.start()
+                    if m
+                    and (
+                        m.start() == 0
+                        or not (text[m.start() - 1].isalnum() or text[m.start() - 1] == "_")
+                    )
+                    else i
+                )
+                buf[start : i + len(quote)] = [" "] * (i + len(quote) - start)
+                i += len(quote)
+                continue
+            i += 1
+        if len(quote) == 1:
+            quote = ""  # a one-quote string cannot continue onto the next line
+        out.append("".join(buf))
+    return out
+
+
 def _calls(rows: list[str], numbers: list[int], added: list[bool], pattern: re.Pattern):
     """(row index, match, argument code) for each call matching `pattern`
-    that starts on an added row."""
-    for r, text in enumerate(rows):
+    that starts on an added row. Matching runs on code only, never on the
+    contents of a string or a comment."""
+    code_rows = _code_only(rows, numbers)
+    for r, code in enumerate(code_rows):
         if not added[r]:
             continue
-        code = text.split("#", 1)[0]
         for m in pattern.finditer(code):
-            args = _call_args(rows, numbers, r, m.end() - 1)
+            args = _call_args(code_rows, numbers, r, m.end() - 1)
             if args is not None:
                 yield r, m, args
 

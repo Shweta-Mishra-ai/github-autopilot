@@ -1188,7 +1188,7 @@
       "id": "app.handlers.comments.impact",
       "path": "app/handlers/comments/impact.py",
       "layer": "handlers",
-      "loc": 144,
+      "loc": 146,
       "functions": 1,
       "classes": 0,
       "is_package": false,
@@ -1509,8 +1509,8 @@
       "id": "app.handlers.pull_request.risk",
       "path": "app/handlers/pull_request/risk.py",
       "layer": "handlers",
-      "loc": 87,
-      "functions": 2,
+      "loc": 108,
+      "functions": 3,
       "classes": 0,
       "is_package": false,
       "fan_in": 2,
@@ -3965,7 +3965,7 @@
   "stats": {
     "modules": 107,
     "edges": 416,
-    "total_loc": 30722,
+    "total_loc": 30745,
     "layers": [
       "ai",
       "core",

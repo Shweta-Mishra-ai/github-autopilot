@@ -65,7 +65,7 @@ Return JSON:
             return degraded_comment(r, "impact analysis")
 
         from app.ai.validator import as_text, flag, verdict
-        from app.handlers.pull_request.risk import _HIGH_PATH
+        from app.handlers.pull_request.risk import _is_high
 
         # Only what the model actually answered is shown as its estimate; a
         # missing or malformed field reads "not given", never a default. A
@@ -94,7 +94,9 @@ Return JSON:
             )
         priority = verdict(r, "review_priority", {"low", "medium", "high"})
         rank = {"low": 0, "medium": 1, "high": 2}
-        if _HIGH_PATH.search(" ".join(f.get("filename", "") for f in files)) and priority != "high":
+        # Each name on its own: searching them joined by spaces let a `$`
+        # anchor apply only to the last one.
+        if any(_is_high(str(f.get("filename", ""))) for f in files) and priority != "high":
             priority = "high (sensitive paths)"
         elif bc_risk and rank[bc_risk] > rank.get(priority or "", -1):
             # "Breaking change risk: High" beside "Review priority: low" was

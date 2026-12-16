@@ -10,7 +10,8 @@
       "is_package": true,
       "fan_in": 3,
       "fan_out": 0,
-      "external_deps": []
+      "external_deps": [],
+      "stdlib_deps": []
     },
     {
       "id": "app.ai",
@@ -22,7 +23,8 @@
       "is_package": true,
       "fan_in": 1,
       "fan_out": 0,
-      "external_deps": []
+      "external_deps": [],
+      "stdlib_deps": []
     },
     {
       "id": "app.ai.circuit_breaker",
@@ -32,9 +34,10 @@
       "functions": 6,
       "classes": 3,
       "is_package": false,
-      "fan_in": 15,
+      "fan_in": 14,
       "fan_out": 2,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "dataclasses",
         "enum",
         "logging",
@@ -52,7 +55,8 @@
       "is_package": false,
       "fan_in": 1,
       "fan_out": 3,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "logging",
         "os",
@@ -69,7 +73,8 @@
       "is_package": false,
       "fan_in": 6,
       "fan_out": 8,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "logging"
       ]
@@ -84,7 +89,8 @@
       "is_package": false,
       "fan_in": 4,
       "fan_out": 0,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "dataclasses",
         "logging",
         "re"
@@ -100,7 +106,8 @@
       "is_package": false,
       "fan_in": 1,
       "fan_out": 6,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "datetime",
         "logging",
         "os"
@@ -117,10 +124,12 @@
       "fan_in": 6,
       "fan_out": 2,
       "external_deps": [
+        "requests"
+      ],
+      "stdlib_deps": [
         "logging",
         "os",
         "re",
-        "requests",
         "threading",
         "time"
       ]
@@ -135,7 +144,8 @@
       "is_package": true,
       "fan_in": 0,
       "fan_out": 0,
-      "external_deps": []
+      "external_deps": [],
+      "stdlib_deps": []
     },
     {
       "id": "app.ai.providers.base",
@@ -145,9 +155,10 @@
       "functions": 9,
       "classes": 3,
       "is_package": false,
-      "fan_in": 8,
+      "fan_in": 6,
       "fan_out": 3,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "abc",
         "dataclasses",
         "json",
@@ -167,9 +178,11 @@
       "fan_in": 2,
       "fan_out": 3,
       "external_deps": [
+        "requests"
+      ],
+      "stdlib_deps": [
         "logging",
         "os",
-        "requests",
         "time"
       ]
     },
@@ -184,9 +197,11 @@
       "fan_in": 1,
       "fan_out": 5,
       "external_deps": [
+        "requests"
+      ],
+      "stdlib_deps": [
         "logging",
         "os",
-        "requests",
         "time"
       ]
     },
@@ -201,9 +216,11 @@
       "fan_in": 2,
       "fan_out": 3,
       "external_deps": [
-        "logging",
-        "os",
         "requests"
+      ],
+      "stdlib_deps": [
+        "logging",
+        "os"
       ]
     },
     {
@@ -215,11 +232,13 @@
       "classes": 1,
       "is_package": false,
       "fan_in": 2,
-      "fan_out": 4,
+      "fan_out": 3,
       "external_deps": [
+        "requests"
+      ],
+      "stdlib_deps": [
         "logging",
         "os",
-        "requests",
         "time"
       ]
     },
@@ -231,9 +250,10 @@
       "functions": 10,
       "classes": 1,
       "is_package": false,
-      "fan_in": 20,
-      "fan_out": 17,
-      "external_deps": [
+      "fan_in": 15,
+      "fan_out": 15,
+      "external_deps": [],
+      "stdlib_deps": [
         "datetime",
         "logging",
         "os",
@@ -250,7 +270,8 @@
       "is_package": false,
       "fan_in": 5,
       "fan_out": 0,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "os"
       ]
@@ -263,9 +284,10 @@
       "functions": 19,
       "classes": 0,
       "is_package": false,
-      "fan_in": 15,
+      "fan_in": 13,
       "fan_out": 1,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "logging",
         "re",
         "typing"
@@ -281,7 +303,8 @@
       "is_package": true,
       "fan_in": 3,
       "fan_out": 0,
-      "external_deps": []
+      "external_deps": [],
+      "stdlib_deps": []
     },
     {
       "id": "app.core.analytics",
@@ -293,7 +316,8 @@
       "is_package": false,
       "fan_in": 4,
       "fan_out": 3,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "datetime",
         "logging"
       ]
@@ -308,7 +332,8 @@
       "is_package": false,
       "fan_in": 1,
       "fan_out": 2,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "json",
         "logging",
@@ -325,7 +350,8 @@
       "is_package": false,
       "fan_in": 2,
       "fan_out": 3,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "logging",
         "threading",
         "time"
@@ -341,7 +367,8 @@
       "is_package": false,
       "fan_in": 4,
       "fan_out": 0,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__"
       ]
     },
@@ -355,7 +382,8 @@
       "is_package": false,
       "fan_in": 2,
       "fan_out": 1,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "contextlib"
       ]
     },
@@ -367,9 +395,12 @@
       "functions": 9,
       "classes": 2,
       "is_package": false,
-      "fan_in": 9,
+      "fan_in": 8,
       "fan_out": 2,
       "external_deps": [
+        "yaml"
+      ],
+      "stdlib_deps": [
         "base64",
         "copy",
         "json",
@@ -377,8 +408,7 @@
         "re",
         "threading",
         "time",
-        "typing",
-        "yaml"
+        "typing"
       ]
     },
     {
@@ -391,7 +421,8 @@
       "is_package": false,
       "fan_in": 3,
       "fan_out": 0,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "logging",
         "os"
@@ -406,8 +437,9 @@
       "classes": 2,
       "is_package": false,
       "fan_in": 3,
-      "fan_out": 5,
-      "external_deps": [
+      "fan_out": 4,
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "hashlib",
         "json",
@@ -426,9 +458,10 @@
       "functions": 17,
       "classes": 2,
       "is_package": false,
-      "fan_in": 13,
+      "fan_in": 10,
       "fan_out": 1,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "contextlib",
         "contextvars",
         "dataclasses",
@@ -448,7 +481,8 @@
       "is_package": false,
       "fan_in": 3,
       "fan_out": 2,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "json",
         "logging",
         "time"
@@ -464,7 +498,8 @@
       "is_package": false,
       "fan_in": 2,
       "fan_out": 1,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "collections",
         "hashlib",
         "json",
@@ -483,7 +518,8 @@
       "is_package": false,
       "fan_in": 2,
       "fan_out": 1,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "logging",
         "time"
@@ -499,7 +535,8 @@
       "is_package": false,
       "fan_in": 2,
       "fan_out": 1,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "logging"
       ]
     },
@@ -513,7 +550,8 @@
       "is_package": false,
       "fan_in": 9,
       "fan_out": 0,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "json",
         "logging",
         "sys"
@@ -529,7 +567,8 @@
       "is_package": false,
       "fan_in": 1,
       "fan_out": 7,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "contextlib",
         "json",
@@ -550,10 +589,12 @@
       "fan_in": 2,
       "fan_out": 3,
       "external_deps": [
+        "cryptography"
+      ],
+      "stdlib_deps": [
         "__future__",
         "argparse",
         "base64",
-        "cryptography",
         "hashlib",
         "json",
         "logging",
@@ -572,7 +613,8 @@
       "is_package": false,
       "fan_in": 11,
       "fan_out": 0,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "collections",
         "threading",
         "time"
@@ -588,7 +630,8 @@
       "is_package": false,
       "fan_in": 1,
       "fan_out": 4,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "dataclasses",
         "logging",
@@ -605,7 +648,8 @@
       "is_package": false,
       "fan_in": 2,
       "fan_out": 1,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "logging",
         "os",
@@ -622,7 +666,8 @@
       "is_package": false,
       "fan_in": 10,
       "fan_out": 1,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "logging",
         "re"
@@ -636,15 +681,17 @@
       "functions": 6,
       "classes": 1,
       "is_package": false,
-      "fan_in": 34,
+      "fan_in": 31,
       "fan_out": 1,
       "external_deps": [
+        "redis"
+      ],
+      "stdlib_deps": [
         "__future__",
         "fnmatch",
         "logging",
         "math",
         "os",
-        "redis",
         "threading",
         "time",
         "urllib"
@@ -660,7 +707,8 @@
       "is_package": false,
       "fan_in": 1,
       "fan_out": 2,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "logging"
       ]
@@ -675,7 +723,8 @@
       "is_package": false,
       "fan_in": 2,
       "fan_out": 0,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "email",
         "math",
         "time"
@@ -691,7 +740,8 @@
       "is_package": false,
       "fan_in": 20,
       "fan_out": 0,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "contextlib",
         "logging",
         "re",
@@ -707,8 +757,9 @@
       "classes": 1,
       "is_package": false,
       "fan_in": 4,
-      "fan_out": 3,
-      "external_deps": [
+      "fan_out": 2,
+      "external_deps": [],
+      "stdlib_deps": [
         "datetime",
         "json",
         "logging",
@@ -726,7 +777,8 @@
       "is_package": false,
       "fan_in": 1,
       "fan_out": 1,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "concurrent",
         "logging",
         "threading",
@@ -744,9 +796,11 @@
       "fan_in": 6,
       "fan_out": 5,
       "external_deps": [
+        "requests"
+      ],
+      "stdlib_deps": [
         "contextlib",
         "logging",
-        "requests",
         "secrets",
         "time"
       ]
@@ -759,9 +813,10 @@
       "functions": 16,
       "classes": 0,
       "is_package": false,
-      "fan_in": 4,
+      "fan_in": 3,
       "fan_out": 1,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "hashlib",
         "hmac",
         "logging",
@@ -780,7 +835,8 @@
       "is_package": false,
       "fan_in": 1,
       "fan_out": 0,
-      "external_deps": []
+      "external_deps": [],
+      "stdlib_deps": []
     },
     {
       "id": "app.github",
@@ -792,7 +848,8 @@
       "is_package": true,
       "fan_in": 0,
       "fan_out": 0,
-      "external_deps": []
+      "external_deps": [],
+      "stdlib_deps": []
     },
     {
       "id": "app.github.auth",
@@ -806,9 +863,11 @@
       "fan_out": 0,
       "external_deps": [
         "jwt",
+        "requests"
+      ],
+      "stdlib_deps": [
         "logging",
         "os",
-        "requests",
         "threading",
         "time"
       ]
@@ -821,13 +880,15 @@
       "functions": 12,
       "classes": 2,
       "is_package": false,
-      "fan_in": 29,
+      "fan_in": 27,
       "fan_out": 3,
       "external_deps": [
-        "logging",
         "requests",
-        "urllib",
         "urllib3"
+      ],
+      "stdlib_deps": [
+        "logging",
+        "urllib"
       ]
     },
     {
@@ -838,9 +899,10 @@
       "functions": 3,
       "classes": 0,
       "is_package": false,
-      "fan_in": 4,
-      "fan_out": 6,
-      "external_deps": [
+      "fan_in": 3,
+      "fan_out": 5,
+      "external_deps": [],
+      "stdlib_deps": [
         "datetime",
         "hashlib",
         "logging"
@@ -854,9 +916,10 @@
       "functions": 7,
       "classes": 0,
       "is_package": false,
-      "fan_in": 17,
+      "fan_in": 15,
       "fan_out": 1,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "collections",
         "logging",
         "threading",
@@ -874,11 +937,13 @@
       "fan_in": 8,
       "fan_out": 4,
       "external_deps": [
+        "requests"
+      ],
+      "stdlib_deps": [
         "datetime",
         "logging",
         "os",
         "re",
-        "requests",
         "threading"
       ]
     },
@@ -892,7 +957,8 @@
       "is_package": false,
       "fan_in": 5,
       "fan_out": 0,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "ast",
         "re"
@@ -909,11 +975,13 @@
       "fan_in": 3,
       "fan_out": 0,
       "external_deps": [
+        "requests"
+      ],
+      "stdlib_deps": [
         "__future__",
         "hashlib",
         "logging",
         "os",
-        "requests",
         "threading",
         "time"
       ]
@@ -929,13 +997,15 @@
       "fan_in": 1,
       "fan_out": 2,
       "external_deps": [
+        "requests"
+      ],
+      "stdlib_deps": [
         "__future__",
         "datetime",
         "json",
         "logging",
         "os",
         "re",
-        "requests",
         "threading",
         "time"
       ]
@@ -950,7 +1020,8 @@
       "is_package": false,
       "fan_in": 2,
       "fan_out": 4,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "logging",
         "os"
@@ -966,7 +1037,8 @@
       "is_package": false,
       "fan_in": 1,
       "fan_out": 0,
-      "external_deps": []
+      "external_deps": [],
+      "stdlib_deps": []
     },
     {
       "id": "app.handlers",
@@ -978,7 +1050,8 @@
       "is_package": true,
       "fan_in": 0,
       "fan_out": 0,
-      "external_deps": []
+      "external_deps": [],
+      "stdlib_deps": []
     },
     {
       "id": "app.handlers.autofix",
@@ -989,8 +1062,9 @@
       "classes": 0,
       "is_package": false,
       "fan_in": 1,
-      "fan_out": 8,
-      "external_deps": [
+      "fan_out": 7,
+      "external_deps": [],
+      "stdlib_deps": [
         "base64",
         "difflib",
         "logging",
@@ -1011,7 +1085,8 @@
       "is_package": false,
       "fan_in": 1,
       "fan_out": 11,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "logging",
         "re"
       ]
@@ -1026,7 +1101,8 @@
       "is_package": true,
       "fan_in": 6,
       "fan_out": 10,
-      "external_deps": []
+      "external_deps": [],
+      "stdlib_deps": []
     },
     {
       "id": "app.handlers.comments._client",
@@ -1038,7 +1114,8 @@
       "is_package": false,
       "fan_in": 8,
       "fan_out": 1,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__"
       ]
     },
@@ -1052,7 +1129,8 @@
       "is_package": false,
       "fan_in": 3,
       "fan_out": 1,
-      "external_deps": []
+      "external_deps": [],
+      "stdlib_deps": []
     },
     {
       "id": "app.handlers.comments.dispatcher",
@@ -1064,7 +1142,8 @@
       "is_package": false,
       "fan_in": 4,
       "fan_out": 9,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "logging",
         "re",
@@ -1082,7 +1161,8 @@
       "is_package": false,
       "fan_in": 4,
       "fan_out": 0,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "re"
       ]
@@ -1097,7 +1177,8 @@
       "is_package": false,
       "fan_in": 2,
       "fan_out": 11,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "logging",
         "re"
@@ -1112,8 +1193,9 @@
       "classes": 0,
       "is_package": false,
       "fan_in": 1,
-      "fan_out": 10,
-      "external_deps": [
+      "fan_out": 9,
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "re"
       ]
@@ -1128,7 +1210,8 @@
       "is_package": false,
       "fan_in": 1,
       "fan_out": 4,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "logging",
         "os",
@@ -1145,7 +1228,8 @@
       "is_package": false,
       "fan_in": 3,
       "fan_out": 10,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "contextlib",
         "logging",
@@ -1163,7 +1247,8 @@
       "is_package": false,
       "fan_in": 1,
       "fan_out": 6,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "logging",
         "re"
@@ -1179,7 +1264,8 @@
       "is_package": false,
       "fan_in": 4,
       "fan_out": 12,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "datetime",
         "logging",
@@ -1196,8 +1282,9 @@
       "classes": 0,
       "is_package": false,
       "fan_in": 2,
-      "fan_out": 7,
-      "external_deps": [
+      "fan_out": 6,
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "base64",
         "logging"
@@ -1213,7 +1300,8 @@
       "is_package": false,
       "fan_in": 1,
       "fan_out": 19,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "logging"
       ]
@@ -1228,7 +1316,8 @@
       "is_package": false,
       "fan_in": 1,
       "fan_out": 6,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "logging",
         "re"
@@ -1243,8 +1332,9 @@
       "classes": 0,
       "is_package": false,
       "fan_in": 1,
-      "fan_out": 17,
-      "external_deps": [
+      "fan_out": 14,
+      "external_deps": [],
+      "stdlib_deps": [
         "contextlib",
         "json",
         "logging",
@@ -1260,8 +1350,9 @@
       "classes": 0,
       "is_package": true,
       "fan_in": 2,
-      "fan_out": 27,
-      "external_deps": [
+      "fan_out": 25,
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "json",
         "logging"
@@ -1276,8 +1367,9 @@
       "classes": 0,
       "is_package": false,
       "fan_in": 4,
-      "fan_out": 15,
-      "external_deps": [
+      "fan_out": 13,
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "re"
       ]
@@ -1292,7 +1384,8 @@
       "is_package": false,
       "fan_in": 5,
       "fan_out": 0,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "re"
       ]
@@ -1307,7 +1400,8 @@
       "is_package": false,
       "fan_in": 2,
       "fan_out": 1,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "ast",
         "base64",
@@ -1324,7 +1418,8 @@
       "is_package": false,
       "fan_in": 4,
       "fan_out": 0,
-      "external_deps": []
+      "external_deps": [],
+      "stdlib_deps": []
     },
     {
       "id": "app.handlers.pull_request.gaps",
@@ -1335,8 +1430,9 @@
       "classes": 0,
       "is_package": false,
       "fan_in": 1,
-      "fan_out": 9,
-      "external_deps": [
+      "fan_out": 8,
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "ast",
         "base64",
@@ -1354,7 +1450,8 @@
       "is_package": false,
       "fan_in": 1,
       "fan_out": 2,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "functools",
         "re"
@@ -1370,7 +1467,8 @@
       "is_package": false,
       "fan_in": 1,
       "fan_out": 4,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "contextlib",
         "re"
@@ -1386,7 +1484,8 @@
       "is_package": false,
       "fan_in": 1,
       "fan_out": 1,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "datetime"
       ]
@@ -1400,8 +1499,9 @@
       "classes": 0,
       "is_package": false,
       "fan_in": 1,
-      "fan_out": 16,
-      "external_deps": [
+      "fan_out": 15,
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__"
       ]
     },
@@ -1415,7 +1515,8 @@
       "is_package": false,
       "fan_in": 2,
       "fan_out": 1,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "re"
       ]
@@ -1430,7 +1531,8 @@
       "is_package": false,
       "fan_in": 2,
       "fan_out": 1,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "dataclasses",
         "re"
@@ -1445,8 +1547,9 @@
       "classes": 0,
       "is_package": false,
       "fan_in": 2,
-      "fan_out": 15,
-      "external_deps": [
+      "fan_out": 14,
+      "external_deps": [],
+      "stdlib_deps": [
         "base64",
         "hashlib",
         "logging",
@@ -1463,7 +1566,8 @@
       "is_package": false,
       "fan_in": 1,
       "fan_out": 6,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "argparse",
         "base64",
@@ -1483,19 +1587,21 @@
       "is_package": true,
       "fan_in": 0,
       "fan_out": 0,
-      "external_deps": []
+      "external_deps": [],
+      "stdlib_deps": []
     },
     {
       "id": "app.intelligence.codegraph",
       "path": "app/intelligence/codegraph.py",
       "layer": "intelligence",
-      "loc": 585,
-      "functions": 7,
+      "loc": 646,
+      "functions": 8,
       "classes": 4,
       "is_package": false,
       "fan_in": 2,
       "fan_out": 1,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "argparse",
         "ast",
@@ -1503,20 +1609,22 @@
         "json",
         "logging",
         "os",
-        "pathlib"
+        "pathlib",
+        "sys"
       ]
     },
     {
       "id": "app.intelligence.graph_svg",
       "path": "app/intelligence/graph_svg.py",
       "layer": "intelligence",
-      "loc": 513,
+      "loc": 515,
       "functions": 15,
       "classes": 0,
       "is_package": false,
       "fan_in": 1,
       "fan_out": 0,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "html",
         "math"
@@ -1532,7 +1640,8 @@
       "is_package": false,
       "fan_in": 7,
       "fan_out": 2,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "__future__",
         "dataclasses",
         "hashlib",
@@ -1552,8 +1661,9 @@
       "classes": 0,
       "is_package": false,
       "fan_in": 1,
-      "fan_out": 3,
-      "external_deps": [
+      "fan_out": 2,
+      "external_deps": [],
+      "stdlib_deps": [
         "logging"
       ]
     },
@@ -1567,7 +1677,8 @@
       "is_package": true,
       "fan_in": 0,
       "fan_out": 1,
-      "external_deps": []
+      "external_deps": [],
+      "stdlib_deps": []
     },
     {
       "id": "app.mcp.handlers",
@@ -1579,7 +1690,8 @@
       "is_package": false,
       "fan_in": 1,
       "fan_out": 12,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "logging",
         "os",
         "pathlib"
@@ -1595,7 +1707,8 @@
       "is_package": false,
       "fan_in": 2,
       "fan_out": 5,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "hmac",
         "logging",
         "os",
@@ -1612,7 +1725,8 @@
       "is_package": false,
       "fan_in": 3,
       "fan_out": 1,
-      "external_deps": []
+      "external_deps": [],
+      "stdlib_deps": []
     },
     {
       "id": "app.security",
@@ -1624,7 +1738,8 @@
       "is_package": true,
       "fan_in": 0,
       "fan_out": 0,
-      "external_deps": []
+      "external_deps": [],
+      "stdlib_deps": []
     },
     {
       "id": "app.security.dependencies",
@@ -1636,7 +1751,8 @@
       "is_package": false,
       "fan_in": 3,
       "fan_out": 1,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "dataclasses",
         "logging",
         "re",
@@ -1653,7 +1769,8 @@
       "is_package": false,
       "fan_in": 5,
       "fan_out": 0,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "dataclasses",
         "logging",
         "math",
@@ -1672,8 +1789,10 @@
       "fan_in": 1,
       "fan_out": 2,
       "external_deps": [
+        "requests"
+      ],
+      "stdlib_deps": [
         "re",
-        "requests",
         "time"
       ]
     },
@@ -1687,7 +1806,8 @@
       "is_package": false,
       "fan_in": 2,
       "fan_out": 2,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "dataclasses",
         "logging",
         "re"
@@ -1704,6 +1824,9 @@
       "fan_in": 1,
       "fan_out": 0,
       "external_deps": [
+        "requests"
+      ],
+      "stdlib_deps": [
         "__future__",
         "hmac",
         "html",
@@ -1711,7 +1834,6 @@
         "logging",
         "os",
         "re",
-        "requests",
         "secrets"
       ]
     },
@@ -1724,9 +1846,11 @@
       "classes": 0,
       "is_package": false,
       "fan_in": 1,
-      "fan_out": 37,
+      "fan_out": 34,
       "external_deps": [
-        "flask",
+        "flask"
+      ],
+      "stdlib_deps": [
         "hmac",
         "html",
         "logging",
@@ -1746,7 +1870,8 @@
       "is_package": false,
       "fan_in": 0,
       "fan_out": 4,
-      "external_deps": [
+      "external_deps": [],
+      "stdlib_deps": [
         "logging",
         "os",
         "signal",
@@ -1947,11 +2072,6 @@
       "kind": "import"
     },
     {
-      "source": "app.ai.providers.openrouter",
-      "target": "app.ai.providers.base",
-      "kind": "runtime"
-    },
-    {
       "source": "app.ai.router",
       "target": "app.ai",
       "kind": "runtime"
@@ -1963,11 +2083,6 @@
     },
     {
       "source": "app.ai.router",
-      "target": "app.ai.circuit_breaker",
-      "kind": "runtime"
-    },
-    {
-      "source": "app.ai.router",
       "target": "app.ai.model_catalog",
       "kind": "runtime"
     },
@@ -1975,11 +2090,6 @@
       "source": "app.ai.router",
       "target": "app.ai.providers.base",
       "kind": "import"
-    },
-    {
-      "source": "app.ai.router",
-      "target": "app.ai.providers.base",
-      "kind": "runtime"
     },
     {
       "source": "app.ai.router",
@@ -2117,11 +2227,6 @@
       "kind": "import"
     },
     {
-      "source": "app.core.event_queue",
-      "target": "app.core.redis_client",
-      "kind": "runtime"
-    },
-    {
       "source": "app.core.guardrails",
       "target": "app.core.redis_client",
       "kind": "runtime"
@@ -2253,11 +2358,6 @@
     },
     {
       "source": "app.core.snapshot",
-      "target": "app.core.redis_client",
-      "kind": "runtime"
-    },
-    {
-      "source": "app.core.snapshot",
       "target": "app.github.client",
       "kind": "import"
     },
@@ -2333,11 +2433,6 @@
     },
     {
       "source": "app.github.deferred_reply",
-      "target": "app.github.client",
-      "kind": "runtime"
-    },
-    {
-      "source": "app.github.deferred_reply",
       "target": "app.github.helpers",
       "kind": "runtime"
     },
@@ -2405,11 +2500,6 @@
       "source": "app.handlers.autofix",
       "target": "app.ai.router",
       "kind": "import"
-    },
-    {
-      "source": "app.handlers.autofix",
-      "target": "app.ai.router",
-      "kind": "runtime"
     },
     {
       "source": "app.handlers.autofix",
@@ -2673,11 +2763,6 @@
     },
     {
       "source": "app.handlers.comments.impact",
-      "target": "app.github.helpers",
-      "kind": "runtime"
-    },
-    {
-      "source": "app.handlers.comments.impact",
       "target": "app.handlers.comments._client",
       "kind": "import"
     },
@@ -2868,11 +2953,6 @@
     },
     {
       "source": "app.handlers.comments.security",
-      "target": "app.github.helpers",
-      "kind": "runtime"
-    },
-    {
-      "source": "app.handlers.comments.security",
       "target": "app.handlers.comments._client",
       "kind": "import"
     },
@@ -3028,11 +3108,6 @@
     },
     {
       "source": "app.handlers.issues",
-      "target": "app.ai.router",
-      "kind": "runtime"
-    },
-    {
-      "source": "app.handlers.issues",
       "target": "app.ai.validator",
       "kind": "import"
     },
@@ -3050,11 +3125,6 @@
       "source": "app.handlers.issues",
       "target": "app.core.guardrails",
       "kind": "import"
-    },
-    {
-      "source": "app.handlers.issues",
-      "target": "app.core.guardrails",
-      "kind": "runtime"
     },
     {
       "source": "app.handlers.issues",
@@ -3085,11 +3155,6 @@
       "source": "app.handlers.issues",
       "target": "app.github.client",
       "kind": "import"
-    },
-    {
-      "source": "app.handlers.issues",
-      "target": "app.github.client",
-      "kind": "runtime"
     },
     {
       "source": "app.handlers.issues",
@@ -3128,11 +3193,6 @@
     },
     {
       "source": "app.handlers.pull_request",
-      "target": "app.ai.router",
-      "kind": "runtime"
-    },
-    {
-      "source": "app.handlers.pull_request",
       "target": "app.ai.validator",
       "kind": "import"
     },
@@ -3155,11 +3215,6 @@
       "source": "app.handlers.pull_request",
       "target": "app.core.guardrails",
       "kind": "import"
-    },
-    {
-      "source": "app.handlers.pull_request",
-      "target": "app.core.guardrails",
-      "kind": "runtime"
     },
     {
       "source": "app.handlers.pull_request",
@@ -3253,11 +3308,6 @@
     },
     {
       "source": "app.handlers.pull_request.analysis",
-      "target": "app.ai.router",
-      "kind": "runtime"
-    },
-    {
-      "source": "app.handlers.pull_request.analysis",
       "target": "app.ai.routing_policy",
       "kind": "runtime"
     },
@@ -3270,11 +3320,6 @@
       "source": "app.handlers.pull_request.analysis",
       "target": "app.core.guardrails",
       "kind": "import"
-    },
-    {
-      "source": "app.handlers.pull_request.analysis",
-      "target": "app.core.guardrails",
-      "kind": "runtime"
     },
     {
       "source": "app.handlers.pull_request.analysis",
@@ -3330,11 +3375,6 @@
       "source": "app.handlers.pull_request.gaps",
       "target": "app.ai.validator",
       "kind": "import"
-    },
-    {
-      "source": "app.handlers.pull_request.gaps",
-      "target": "app.ai.validator",
-      "kind": "runtime"
     },
     {
       "source": "app.handlers.pull_request.gaps",
@@ -3418,11 +3458,6 @@
     },
     {
       "source": "app.handlers.pull_request.review",
-      "target": "app.ai.validator",
-      "kind": "runtime"
-    },
-    {
-      "source": "app.handlers.pull_request.review",
       "target": "app.core.confidence",
       "kind": "runtime"
     },
@@ -3500,11 +3535,6 @@
       "source": "app.handlers.push",
       "target": "app.core.config",
       "kind": "import"
-    },
-    {
-      "source": "app.handlers.push",
-      "target": "app.core.config",
-      "kind": "runtime"
     },
     {
       "source": "app.handlers.push",
@@ -3615,11 +3645,6 @@
       "source": "app.intelligence.summarizer",
       "target": "app.ai.router",
       "kind": "import"
-    },
-    {
-      "source": "app.intelligence.summarizer",
-      "target": "app.ai.router",
-      "kind": "runtime"
     },
     {
       "source": "app.intelligence.summarizer",
@@ -3828,11 +3853,6 @@
     },
     {
       "source": "server",
-      "target": "app.core.redis_client",
-      "kind": "runtime"
-    },
-    {
-      "source": "server",
       "target": "app.core.repo_identity",
       "kind": "runtime"
     },
@@ -3853,11 +3873,6 @@
     },
     {
       "source": "server",
-      "target": "app.core.webhook_security",
-      "kind": "runtime"
-    },
-    {
-      "source": "server",
       "target": "app.dashboard",
       "kind": "runtime"
     },
@@ -3865,11 +3880,6 @@
       "source": "server",
       "target": "app.github.deferred_reply",
       "kind": "import"
-    },
-    {
-      "source": "server",
-      "target": "app.github.deferred_reply",
-      "kind": "runtime"
     },
     {
       "source": "server",
@@ -3954,8 +3964,8 @@
   ],
   "stats": {
     "modules": 107,
-    "edges": 439,
-    "total_loc": 30473,
+    "edges": 416,
+    "total_loc": 30536,
     "layers": [
       "ai",
       "core",
@@ -3971,32 +3981,32 @@
       {
         "id": "app.core.redis_client",
         "loc": 570,
-        "fan_in": 34,
+        "fan_in": 31,
         "fan_out": 1
       },
       {
         "id": "app.ai.router",
         "loc": 865,
-        "fan_in": 20,
-        "fan_out": 17
+        "fan_in": 15,
+        "fan_out": 15
       },
       {
         "id": "app.github.client",
         "loc": 327,
-        "fan_in": 29,
+        "fan_in": 27,
         "fan_out": 3
-      },
-      {
-        "id": "app.ai.validator",
-        "loc": 492,
-        "fan_in": 15,
-        "fan_out": 1
       },
       {
         "id": "app.security.enhanced_secrets",
         "loc": 1193,
         "fan_in": 5,
         "fan_out": 0
+      },
+      {
+        "id": "app.ai.validator",
+        "loc": 492,
+        "fan_in": 13,
+        "fan_out": 1
       },
       {
         "id": "app.core.sanitizer",
@@ -4007,20 +4017,20 @@
       {
         "id": "app.core.config",
         "loc": 634,
-        "fan_in": 9,
+        "fan_in": 8,
         "fan_out": 2
-      },
-      {
-        "id": "app.core.guardrails",
-        "loc": 396,
-        "fan_in": 13,
-        "fan_out": 1
       },
       {
         "id": "app.github.notifications",
         "loc": 603,
         "fan_in": 8,
         "fan_out": 4
+      },
+      {
+        "id": "app.core.guardrails",
+        "loc": 396,
+        "fan_in": 10,
+        "fan_out": 1
       },
       {
         "id": "app.core.redaction",

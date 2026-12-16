@@ -34,6 +34,7 @@ import ast
 import json
 import logging
 import os
+import sys
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
@@ -74,6 +75,11 @@ LAYER_RULES: tuple[tuple[str, str], ...] = (
 )
 DEFAULT_LAYER = "other"
 
+# Top-level names of the standard library. Kept apart from third-party imports:
+# every module imports `logging` or `re`, so mixing them buried the handful of
+# real dependencies (requests, flask, redis) under thirty stdlib names.
+STDLIB_MODULES = frozenset(sys.stdlib_module_names)
+
 
 @dataclass
 class ModuleNode:
@@ -89,7 +95,10 @@ class ModuleNode:
     # Populated by CodeGraph.finalise()
     fan_in: int = 0
     fan_out: int = 0
+    # Third-party packages this module imports (requests, flask, ...).
     external_deps: list[str] = field(default_factory=list)
+    # Standard-library modules it imports. Recorded, but not as dependencies.
+    stdlib_deps: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -101,6 +110,11 @@ class Edge:
     # to keep optional dependencies optional. Worth distinguishing: a runtime
     # edge is a much weaker coupling than a top-level one.
     kind: str = "import"
+
+
+# When one module imports another both at the top level and inside a function,
+# the pair is one dependency, and the top-level import is the one that binds.
+_KIND_STRENGTH = {"import": 2, "runtime": 1, "typing": 0}
 
 
 class CodeGraph:
@@ -154,8 +168,12 @@ class CodeGraph:
         node rather than becoming nodes of their own: a hairball where `logging`
         is the most connected node tells you nothing about your own design.
         """
-        internal: list[Edge] = []
-        seen: set[tuple[str, str, str]] = set()
+        # One edge per (source, target) pair, carrying the strongest kind seen.
+        # Keying on the kind as well kept two edges for a pair imported both at
+        # the top level and inside a function — 23 pairs in this repository —
+        # so fan-in, fan-out, the edge count, hotspots and the "imported by"
+        # lists all counted those modules twice.
+        best: dict[tuple[str, str], str] = {}
         # `from app.core.config import load_config` is recorded as both
         # app.core.config and app.core.config.load_config, so whichever is a
         # module resolves. The other is a name inside this project, not an
@@ -167,23 +185,28 @@ class CodeGraph:
             if e.source not in self.nodes:
                 continue
             if e.target in self.nodes:
-                key = (e.source, e.target, e.kind)
-                if key in seen or e.source == e.target:
+                if e.source == e.target:
                     continue
-                seen.add(key)
-                internal.append(e)
+                key = (e.source, e.target)
+                prev = best.get(key)
+                if prev is None or _KIND_STRENGTH.get(e.kind, 0) > _KIND_STRENGTH.get(prev, 0):
+                    best[key] = e.kind
             else:
-                deps = self.nodes[e.source].external_deps
+                node = self.nodes[e.source]
                 root = e.target.split(".")[0]
-                if root and root not in own_roots and root not in deps:
+                if not root or root in own_roots:
+                    continue
+                deps = node.stdlib_deps if root in STDLIB_MODULES else node.external_deps
+                if root not in deps:
                     deps.append(root)
 
-        self.edges = internal
+        self.edges = [Edge(source=s, target=t, kind=k) for (s, t), k in best.items()]
 
         for n in self.nodes.values():
             n.fan_in = 0
             n.fan_out = 0
             n.external_deps.sort()
+            n.stdlib_deps.sort()
         for e in self.edges:
             self.nodes[e.source].fan_out += 1
             self.nodes[e.target].fan_in += 1
@@ -213,7 +236,8 @@ class CodeGraph:
 
         Only top-level ("import") edges count: a runtime import inside a
         function is the standard way to break a cycle, so counting it would
-        report every cycle this codebase has already fixed.
+        report every cycle this codebase has already fixed. Imports under
+        `if TYPE_CHECKING:` ("typing") never execute, so they cannot form one.
 
         Iterative Tarjan — recursion would blow the stack on a large repo.
         """
@@ -376,6 +400,15 @@ def _resolve_relative(module_id: str, is_package: bool, level: int, target: str 
     return ".".join([p for p in trimmed if p])
 
 
+def _is_type_checking(test: ast.expr) -> bool:
+    """`TYPE_CHECKING` or `typing.TYPE_CHECKING` (any module alias)."""
+    if isinstance(test, ast.Name):
+        return test.id == "TYPE_CHECKING"
+    if isinstance(test, ast.Attribute):
+        return test.attr == "TYPE_CHECKING"
+    return False
+
+
 class _ImportVisitor(ast.NodeVisitor):
     """
     Collect imports, distinguishing module-level from function-local.
@@ -390,12 +423,33 @@ class _ImportVisitor(ast.NodeVisitor):
         self.is_package = is_package
         self.imports: list[tuple[str, str]] = []  # (target, kind)
         self._depth = 0
+        self._typing = 0
+        self._class_depth = 0
         self.functions = 0
         self.classes = 0
 
     @property
     def _kind(self) -> str:
+        if self._typing:
+            return "typing"
         return "runtime" if self._depth > 0 else "import"
+
+    def visit_If(self, node: ast.If) -> None:
+        """
+        `if TYPE_CHECKING:` imports exist for annotations and never run. They
+        are the standard way to name a type from a module that imports this
+        one, so treating them as real imports reports a cycle that is not one.
+        The `else` branch does run, and is visited normally.
+        """
+        if _is_type_checking(node.test):
+            self._typing += 1
+            for child in node.body:
+                self.visit(child)
+            self._typing -= 1
+            for child in node.orelse:
+                self.visit(child)
+        else:
+            self.generic_visit(node)
 
     def visit_Import(self, node: ast.Import) -> None:
         for alias in node.names:
@@ -420,20 +474,27 @@ class _ImportVisitor(ast.NodeVisitor):
         self._depth -= 1
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
-        if self._depth == 0:
+        # Methods are not module functions.
+        if self._depth == 0 and self._class_depth == 0:
             self.functions += 1
         self._visit_scope(node)
 
     def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
-        if self._depth == 0:
+        if self._depth == 0 and self._class_depth == 0:
             self.functions += 1
         self._visit_scope(node)
 
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
-        if self._depth == 0:
+        if self._depth == 0 and self._class_depth == 0:
             self.classes += 1
-        # Methods are counted via the depth counter, not as module functions.
-        self._visit_scope(node)
+        # A class body runs when its module is imported, so an import written
+        # directly in it is as top-level as one at module scope. Only the
+        # methods inside it are deferred, and visit_FunctionDef raises the
+        # depth for those. Raising it here too marked class-body imports as
+        # runtime, which hid them from cycle detection.
+        self._class_depth += 1
+        self.generic_visit(node)
+        self._class_depth -= 1
 
 
 def iter_python_files(root: Path) -> list[Path]:

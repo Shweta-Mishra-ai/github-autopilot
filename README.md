@@ -295,10 +295,10 @@ Reported cost in local mode is always `0`.
 | | |
 |---|---|
 | Modules | 107 |
-| Lines of code | 30,473 |
+| Lines of code | 30,536 |
 | Slash commands | 27 |
 | MCP tools | 9 |
-| Internal imports | 439 |
+| Internal imports | 416 |
 <!-- autopilot:stats:end -->
 
 <sub>Regenerated from the code by CI — see [managed README sections](#managed-readme-sections).</sub>

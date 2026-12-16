@@ -146,7 +146,10 @@ class TestBuildGraph:
     def test_external_import_is_recorded_on_the_importer(self, pkg):
         g = build_graph("pkg", root=pkg)
         assert "requests" in g.nodes["pkg.service"].external_deps
-        assert "os" in g.nodes["pkg.core"].external_deps
+        # The standard library is recorded, but apart from third-party
+        # packages, so the real dependencies are not buried under `os`.
+        assert "os" in g.nodes["pkg.core"].stdlib_deps
+        assert "os" not in g.nodes["pkg.core"].external_deps
 
     def test_function_local_import_is_marked_runtime(self, pkg):
         g = build_graph("pkg", root=pkg)
@@ -452,4 +455,124 @@ class TestAuditRound2Codegraph:
         (pkg / "a.py").write_text("def f():\n    pass\n")
         (pkg / "b.py").write_text("import json\nfrom pkg.a import f\n")
         graph = build_graph("pkg", root=str(tmp_path))
-        assert graph.nodes["pkg.b"].external_deps == ["json"]
+        assert graph.nodes["pkg.b"].external_deps == []
+        assert graph.nodes["pkg.b"].stdlib_deps == ["json"]
+
+
+class TestAuditRound3Codegraph:
+    """Defects found by auditing the graph against this repository."""
+
+    @staticmethod
+    def _pkg(tmp_path, files):
+        pkg = tmp_path / "pkg"
+        pkg.mkdir()
+        (pkg / "__init__.py").write_text("")
+        for name, body in files.items():
+            (pkg / name).write_text(body)
+        from app.intelligence.codegraph import build_graph
+
+        return build_graph("pkg", root=str(tmp_path))
+
+    def test_a_pair_imported_twice_is_one_edge(self, tmp_path):
+        # Top level and again inside a function: one dependency, not two.
+        g = self._pkg(
+            tmp_path,
+            {
+                "a.py": "x = 1\n",
+                "b.py": "from pkg import a\n\ndef f():\n    from pkg import a\n    return a\n",
+            },
+        )
+        pairs = [(e.source, e.target) for e in g.edges if e.target == "pkg.a"]
+        assert pairs == [("pkg.b", "pkg.a")]
+        assert g.nodes["pkg.a"].fan_in == 1
+        assert g.nodes["pkg.b"].fan_out == 2  # pkg.a and the pkg package
+
+    def test_the_kept_edge_is_the_top_level_one(self, tmp_path):
+        # Written runtime-first, so order of appearance cannot be what decides.
+        g = self._pkg(
+            tmp_path,
+            {
+                "a.py": "x = 1\n",
+                "b.py": "def f():\n    import pkg.a\n\nimport pkg.a\n",
+            },
+        )
+        (edge,) = [e for e in g.edges if e.target == "pkg.a"]
+        assert edge.kind == "import"
+
+    def test_no_duplicate_pairs_in_this_repository(self):
+        from collections import Counter
+
+        from app.intelligence.codegraph import build_graph
+
+        g = build_graph("app", "server.py", "worker.py")
+        pairs = Counter((e.source, e.target) for e in g.edges)
+        assert [p for p, c in pairs.items() if c > 1] == []
+        assert g.to_dict()["stats"]["edges"] == len(pairs)
+
+    def test_class_body_import_is_top_level(self, tmp_path):
+        # A class body runs at import time, so this import can close a cycle.
+        g = self._pkg(
+            tmp_path,
+            {
+                "a.py": "from pkg import b\n",
+                "b.py": "class C:\n    from pkg import a\n",
+            },
+        )
+        (edge,) = [e for e in g.edges if e.source == "pkg.b" and e.target == "pkg.a"]
+        assert edge.kind == "import"
+        assert g.cycles() == [["pkg.a", "pkg.b"]]
+
+    def test_method_import_is_still_runtime(self, tmp_path):
+        g = self._pkg(
+            tmp_path,
+            {"a.py": "x = 1\n", "b.py": "class C:\n    def m(self):\n        from pkg import a\n"},
+        )
+        (edge,) = [e for e in g.edges if e.source == "pkg.b" and e.target == "pkg.a"]
+        assert edge.kind == "runtime"
+
+    def test_methods_and_nested_classes_are_not_module_members(self, tmp_path):
+        g = self._pkg(
+            tmp_path,
+            {"a.py": "class C:\n    class D:\n        pass\n    def m(self):\n        pass\n\ndef f():\n    pass\n"},
+        )
+        assert g.nodes["pkg.a"].classes == 1
+        assert g.nodes["pkg.a"].functions == 1
+
+    def test_type_checking_import_is_not_a_cycle(self, tmp_path):
+        g = self._pkg(
+            tmp_path,
+            {
+                "a.py": "from pkg import b\n",
+                "b.py": (
+                    "from typing import TYPE_CHECKING\n"
+                    "if TYPE_CHECKING:\n    from pkg import a\n"
+                ),
+            },
+        )
+        (edge,) = [e for e in g.edges if e.source == "pkg.b" and e.target == "pkg.a"]
+        assert edge.kind == "typing"
+        assert g.cycles() == []
+        # Still a reference: the module is not reported as unused.
+        assert "pkg.a" not in g.orphans()
+
+    def test_typing_dot_type_checking_and_else_branch(self, tmp_path):
+        g = self._pkg(
+            tmp_path,
+            {
+                "a.py": "x = 1\n",
+                "c.py": "x = 1\n",
+                "b.py": (
+                    "import typing\n"
+                    "if typing.TYPE_CHECKING:\n    from pkg import a\n"
+                    "else:\n    from pkg import c\n"
+                ),
+            },
+        )
+        kinds = {e.target: e.kind for e in g.edges if e.source == "pkg.b"}
+        assert kinds["pkg.a"] == "typing"
+        assert kinds["pkg.c"] == "import"
+
+    def test_future_import_is_not_a_dependency(self, tmp_path):
+        g = self._pkg(tmp_path, {"a.py": "from __future__ import annotations\nimport requests\n"})
+        assert g.nodes["pkg.a"].external_deps == ["requests"]
+        assert "__future__" in g.nodes["pkg.a"].stdlib_deps

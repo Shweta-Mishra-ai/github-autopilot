@@ -325,7 +325,7 @@ function step(){
     // A runtime import is a much weaker coupling than a top-level one, so it
     // pulls less — deliberately deferred imports should not drag two modules
     // together as if they were tightly bound.
-    const k=SPRING*(e.kind==='runtime'?0.35:1);
+    const k=SPRING*(e.kind==='import'?1:0.35);
     const f=(d-ideal)*k;
     const ux=dx/d, uy=dy/d;
     e.s.vx+=ux*f; e.s.vy+=uy*f;
@@ -368,7 +368,7 @@ function draw(){
     ctx.moveTo(e.s.x,e.s.y); ctx.lineTo(e.t.x,e.t.y);
     ctx.strokeStyle = lit ? '#22d3ee' : (dim ? 'rgba(31,41,55,.45)' : 'rgba(75,85,99,.55)');
     ctx.lineWidth = (lit?1.6:0.8)/cam.k;
-    if(e.kind==='runtime'){ ctx.setLineDash([3/cam.k,3/cam.k]); } else { ctx.setLineDash([]); }
+    if(e.kind!=='import'){ ctx.setLineDash([3/cam.k,3/cam.k]); } else { ctx.setLineDash([]); }
     ctx.stroke();
   }
   ctx.setLineDash([]);

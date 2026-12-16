@@ -1444,7 +1444,7 @@
       "id": "app.handlers.pull_request.grounding",
       "path": "app/handlers/pull_request/grounding.py",
       "layer": "handlers",
-      "loc": 162,
+      "loc": 193,
       "functions": 5,
       "classes": 0,
       "is_package": false,
@@ -3965,7 +3965,7 @@
   "stats": {
     "modules": 107,
     "edges": 416,
-    "total_loc": 30691,
+    "total_loc": 30722,
     "layers": [
       "ai",
       "core",

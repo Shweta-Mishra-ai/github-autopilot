@@ -58,6 +58,7 @@ _DISTINCTIVE_QUOTE = 25
 # copies the number, marker and bar along with the code.
 _NUMBER_PREFIX = re.compile(r"^\s*\d*\s*[+\- ]\s*\|\s?|^\s*\d*\s*[+\- ]\s")
 _WS = re.compile(r"\s+")
+_HUNK_OLD = re.compile(r"^@@ -(\d+)")
 
 
 def _norm(text: str) -> str:
@@ -65,24 +66,54 @@ def _norm(text: str) -> str:
     return _WS.sub(" ", _NUMBER_PREFIX.sub("", text or "", count=1).strip())
 
 
-def _removed_lines(patch: str) -> list[str]:
-    # Every "-" line. GitHub's `patch` field carries no `---` file header, so
-    # skipping "---" lines skipped real removed lines — a SQL `-- comment`, a
-    # YAML or Markdown `---` — and a finding about one was withheld as invented.
-    return [raw[1:] for raw in diff_lines(patch or "") if raw.startswith("-")]
+def _removed_lines(patch: str) -> list[tuple[str, int]]:
+    """
+    Every "-" line, with its position in the diff. GitHub's `patch` field
+    carries no `---` file header, so skipping "---" lines skipped real removed
+    lines — a SQL `-- comment`, a YAML or Markdown `---` — and a finding about
+    one was withheld as invented.
+
+    Keyed by line number in the OLD file, which is where removed lines are
+    adjacent: `-a +b -c` removes two neighbouring lines, while removed lines
+    in different hunks, or with unchanged context between them, are not.
+    """
+    out: list[tuple[str, int]] = []
+    old = 0
+    for raw in diff_lines(patch or ""):
+        header = _HUNK_OLD.match(raw)
+        if header:
+            old = int(header.group(1))
+            continue
+        if raw.startswith("+") or raw.startswith("\\"):
+            continue  # new-file only, or "\ No newline at end of file"
+        if raw.startswith("-"):
+            out.append((raw[1:], old))
+        old += 1
+    return out
 
 
-def _spans(quote: str, seq: list[tuple[str, object]]) -> list[list[object]]:
+def _spans(quote: str, seq: list[tuple[str, int]]) -> list[list[int]]:
     """
     Every run of consecutive lines whose joined text contains the WHOLE quote,
-    as the list of keys it covers. `seq` is [(content, key)] in diff order.
+    as the list of keys it covers. `seq` is [(content, key)] in diff order,
+    where consecutive keys are adjacent lines.
+
+    A run stops at a gap in the keys. It used to run on across a hunk
+    boundary, so a quote stitched from the last line of one hunk and the first
+    of the next — code eighty lines apart, presented as one statement — was
+    grounded, and an invented data flow between them published as verified.
+    Blank lines are skipped for matching but still count as present.
     """
+    present = {k for _c, k in seq}
     norms = [(_norm(c), k) for c, k in seq]
     norms = [(t, k) for t, k in norms if t]
     found = []
     for i in range(len(norms)):
-        joined, ends = "", []
-        for t, _k in norms[i : i + _WINDOW]:
+        joined, ends, window = "", [], []
+        for t, k in norms[i : i + _WINDOW]:
+            if window and any(n not in present for n in range(window[-1][1] + 1, k)):
+                break
+            window.append((t, k))
             joined = f"{joined} {t}" if joined else t
             ends.append(len(joined))
         at = joined.find(quote)
@@ -90,7 +121,7 @@ def _spans(quote: str, seq: list[tuple[str, object]]) -> list[list[object]]:
         if at < 0 or at >= ends[0]:
             continue
         stop = at + len(quote)
-        covered = [k for _t, k in norms[i : i + _WINDOW]]
+        covered = [k for _t, k in window]
         found.append(covered[: next(n for n, e in enumerate(ends) if e >= stop) + 1])
     return found
 
@@ -157,6 +188,6 @@ def ground_finding(issue: dict, patch: str) -> tuple[str, int | None]:
             return UNQUOTED, None
         return GROUNDED, min(added, key=lambda n: (abs(n - target) if target else 0, n))
 
-    if _spans(quote, [(r, i) for i, r in enumerate(_removed_lines(patch))]):
+    if _spans(quote, _removed_lines(patch)):
         return REMOVED, None
     return MISQUOTED, None

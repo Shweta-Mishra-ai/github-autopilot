@@ -92,3 +92,27 @@ class TestGatekeeperJudgesOnlyWhatItSaw:
     def test_a_small_whole_change_can_still_be_skipped(self):
         (substantive, _), asked = self._ask([{"filename": "README.md", "patch": "@@ -1 +1 @@\n-teh\n+the"}])
         assert asked and not substantive
+
+
+class TestDegradedSaysWhy:
+    def _run(self, exc):
+        from app.ai import guarded as g
+        from app.ai.router import router
+
+        with patch.object(router, "ask", side_effect=exc):
+            payload, _ = g.guarded_ask("s", "u", task="standard")
+        return payload, g.degraded_comment(payload, "fix")
+
+    def test_a_spent_budget_is_not_a_parse_failure(self):
+        from app.core.guardrails import AIBudgetExceeded
+
+        payload, text = self._run(AIBudgetExceeded("Today's AI budget for o/r is spent."))
+        assert payload["_reason"] == "budget"
+        assert "could not be parsed" not in text and "budget" in text
+
+    def test_rejected_input_says_so(self):
+        from app.core.sanitizer import InjectionRejected
+
+        payload, text = self._run(InjectionRejected("critical"))
+        assert payload["_reason"] == "input_rejected"
+        assert "prompt-injection" in text and "could not be parsed" not in text

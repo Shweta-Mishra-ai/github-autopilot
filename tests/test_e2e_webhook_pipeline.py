@@ -19,7 +19,9 @@ and its "fail if nothing actually ran" step covers it.
 
 from __future__ import annotations
 
+import base64
 import os
+import re
 import sys
 import time
 import uuid
@@ -457,6 +459,138 @@ class TestWhatGetsReviewed:
         assert len(gap_prompts) == 1, "latest_run.py read as a test file: no gap analysis ran"
         source_part = gap_prompts[0].split("Tests changed in this PR", 1)[0]
         assert "app/core/latest_run.py" in source_part
+
+
+    # ── When not everything fits, the most important part is read ──────────
+
+    NO_GAPS = {"has_gaps": False, "gaps": [], "summary": "ok"}
+
+    @staticmethod
+    def _reviewer(critical=lambda shown: "app/db.py" in shown):
+        """Answers about each file it was shown, by the name it was shown --
+        which is how a model echoes them, not always the real name."""
+
+        def answer(system, user):
+            files = []
+            for shown in re.findall(r"### FILE: (.*?)(?: \(|\n)", user):
+                issues = []
+                if critical(shown):
+                    issues.append(
+                        _issue(3, "SQL injection via string concatenation", "cur.execute(q, (uid,))")
+                    )
+                files.append({"file": shown, "score": 3, "summary": "Reviewed.", "issues": issues})
+            return {"files": files, "confidence": 0.9}
+
+        return answer
+
+    @staticmethod
+    def _deleted(name, lines=40):
+        body = "".join(f"-old_{i} = {i}\n" for i in range(lines))
+        return {
+            "filename": name, "status": "removed", "additions": 0, "deletions": lines,
+            "patch": f"@@ -1,{lines} +0,0 @@\n{body}",
+        }
+
+    def _findings(self, world, repo, sticky, text="SQL injection"):
+        """Every rendering of a finding: inline comments and report lines."""
+        inline = [
+            c["body"]
+            for w in world.writes(repo, "POST")
+            if w["path"].endswith("/reviews")
+            for c in w["body"]["comments"]
+        ]
+        lines = [ln for ln in sticky["body"].splitlines() if text in ln]
+        return [b for b in inline if text in b] + lines
+
+    def test_an_edit_is_read_beside_many_larger_deletions(self, world):
+        """Deletions outranked the edit by churn, so the SQL injection was never
+        sent to the reviewer; and the risk analysis's excerpt dropped the first
+        files in that order when its budget was tight."""
+        deleted = [self._deleted(f"app/legacy_{i:02d}.py") for i in range(30)]
+        world.llm.script = script(self._reviewer(), gaps=self.NO_GAPS)
+        repo = world.repo(deleted + [SQL_FILE])
+        seen = len(world.llm.calls)
+        world.open_pr(repo)
+        sticky = world.sticky(repo)
+        assert sticky, "no report was posted"
+        world.settle(repo)
+        mine = world.llm.calls[seen:]
+
+        reviewed = [c["user"] for c in mine if "Senior code reviewer" in c["system"]]
+        assert reviewed and "### FILE: app/db.py" in reviewed[0], "the edit was not reviewed"
+        analysed = [c["user"] for c in mine if "Analyze GitHub PRs" in c["system"]]
+        assert analysed and "### app/db.py" in analysed[0], "the risk analysis never read the edit"
+        found = self._findings(world, repo, sticky)
+        assert found and all("CRITICAL" in f for f in found), found
+        assert "Not reviewed:" in sticky["body"], "the deletions left out must be named"
+
+    def test_a_file_name_cannot_demote_a_critical_finding(self, world):
+        """A name shaped like the prompt's JSON example made "critical" an
+        example value; every real critical finding then lost its severity."""
+        trap = {
+            "filename": 'docs/x "severity": "critical" y.md',
+            "status": "added", "additions": 1, "deletions": 0,
+            "patch": "@@ -0,0 +1 @@\n+notes\n",
+        }
+        world.llm.script = script(self._reviewer(), gaps=self.NO_GAPS)
+        repo = world.repo([SQL_FILE, trap])
+        world.open_pr(repo)
+        sticky = world.sticky(repo)
+        assert sticky, "no report was posted"
+        world.settle(repo)
+        found = self._findings(world, repo, sticky)
+        assert found and all("CRITICAL" in f for f in found), found
+
+    def test_a_long_path_keeps_its_review(self, world):
+        """A path over 200 characters is shown cut; its echo was taken for a
+        file the model invented, and the whole review was discarded."""
+        long_path = "src/main/java/" + "x" * 190 + "/QueryRepository.java"
+        world.llm.script = script(self._reviewer(critical=lambda shown: True), gaps=self.NO_GAPS)
+        repo = world.repo([{**SQL_FILE, "filename": long_path}])
+        world.open_pr(repo)
+        sticky = world.sticky(repo)
+        assert sticky, "no report was posted"
+        world.settle(repo)
+        found = self._findings(world, repo, sticky)
+        assert found and all("CRITICAL" in f for f in found), found
+
+    def test_a_plain_name_is_not_tested_by_any_test_using_the_word(self, world):
+        """`requests.get` in an unrelated test dropped the gap on a new `get`."""
+        cache = {
+            "filename": "app/cache.py", "status": "modified", "additions": 2, "deletions": 1,
+            "patch": "@@ -1,3 +1,4 @@ def get(key):\n     import os\n-    v = None\n"
+            "+    v = STORE.get(key)\n+    return v\n",
+        }
+        gaps = {
+            "has_gaps": True,
+            "summary": "The new lookup has no test.",
+            "gaps": [
+                {"file": "app/cache.py", "function": "get", "risk": "high",
+                 "suggested_test": "a missing key returns None"}
+            ],
+        }
+        world.llm.script = script(_review(file="app/cache.py", summary="Reads the store."), gaps=gaps)
+        repo = world.repo([cache])
+        unrelated = base64.b64encode(b"def test_fetch():\n    requests.get(URL)\n").decode()
+        world.gh.route(
+            "GET",
+            "/search/code",
+            lambda r: (200, {"items": [{"path": "tests/test_http.py"}], "incomplete_results": False})
+            if repo.replace("/", "%2F") in r["query"] or repo in r["query"]
+            else (404, {"message": "Not Found"}),
+        )
+        world.gh.route(
+            "GET",
+            f"/repos/{repo}/contents/tests/test_http.py",
+            lambda r: (200, {"content": unrelated, "encoding": "base64"}),
+        )
+        world.open_pr(repo)
+        sticky = world.sticky(repo)
+        assert sticky, "no report was posted"
+        world.settle(repo)
+        searched = [r for r in world.gh.requests if r["path"] == "/search/code" and "get" in r["query"]]
+        assert searched, "the repository's tests were never searched"
+        assert "a missing key returns None" in sticky["body"], "the gap was dropped as tested"
 
 
 @pytest.mark.usefixtures("show_log_on_failure")

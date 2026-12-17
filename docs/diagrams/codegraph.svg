@@ -489,10 +489,10 @@
 <circle cx="430.7" cy="687.3" r="1.8" fill="#818cf8"/>
 <circle cx="415.8" cy="688.0" r="4.63" fill="#818cf8"/>
 <circle cx="400.9" cy="687.8" r="2.96" fill="#818cf8"/>
-<circle cx="386.0" cy="686.7" r="4.73" fill="#818cf8"/>
+<circle cx="386.0" cy="686.7" r="4.8" fill="#818cf8"/>
 <circle cx="371.2" cy="684.9" r="3.52" fill="#818cf8"/>
 <circle cx="356.6" cy="682.2" r="4.21" fill="#818cf8"/>
-<circle cx="342.1" cy="678.7" r="6.94" fill="#818cf8"/>
+<circle cx="342.1" cy="678.7" r="7.0" fill="#818cf8"/>
 <circle cx="327.8" cy="674.4" r="2.62" fill="#818cf8"/>
 <circle cx="313.8" cy="669.4" r="6.6" fill="#818cf8"/>
 <circle cx="300.1" cy="663.5" r="5.87" fill="#818cf8"/>
@@ -521,7 +521,7 @@
 <circle cx="148.3" cy="371.9" r="5.68" fill="#f59e0b"/>
 <circle cx="151.4" cy="357.4" r="5.85" fill="#f59e0b"/>
 <circle cx="158.8" cy="332.3" r="1.8" fill="#34d399"/>
-<circle cx="164.0" cy="318.4" r="4.49" fill="#34d399"/>
+<circle cx="164.0" cy="318.4" r="4.79" fill="#34d399"/>
 <circle cx="170.0" cy="304.8" r="5.38" fill="#34d399"/>
 <circle cx="176.8" cy="291.5" r="3.59" fill="#34d399"/>
 <circle cx="184.3" cy="278.6" r="4.25" fill="#34d399"/>
@@ -652,7 +652,7 @@
 <line x1="800.0" y1="110.0" x2="1280" y2="110.0" stroke="#1f2937" stroke-width="1"/>
 <text x="800.0" y="133.0" font-size="12" fill="#9ca3af">Modules</text><text x="1280" y="133.0" font-size="12" fill="#e5e7eb" text-anchor="end" font-weight="600">107</text>
 <text x="800.0" y="156.0" font-size="12" fill="#9ca3af">Imports</text><text x="1280" y="156.0" font-size="12" fill="#e5e7eb" text-anchor="end" font-weight="600">417</text>
-<text x="800.0" y="179.0" font-size="12" fill="#9ca3af">Lines of code</text><text x="1280" y="179.0" font-size="12" fill="#e5e7eb" text-anchor="end" font-weight="600">31,208</text>
+<text x="800.0" y="179.0" font-size="12" fill="#9ca3af">Lines of code</text><text x="1280" y="179.0" font-size="12" fill="#e5e7eb" text-anchor="end" font-weight="600">31,272</text>
 <text x="800.0" y="202.0" font-size="12" fill="#9ca3af">Import cycles</text><text x="1280" y="202.0" font-size="12" fill="#22c55e" text-anchor="end" font-weight="600">none</text>
 <text x="800.0" y="225.0" font-size="12" fill="#9ca3af">Unreferenced modules</text><text x="1280" y="225.0" font-size="12" fill="#22c55e" text-anchor="end" font-weight="600">none</text>
 <text x="800.0" y="255.0" font-size="10" fill="#9ca3af" font-weight="600">LAYERS</text>
@@ -671,7 +671,7 @@
 <text x="800.0" y="521.0" font-size="11.5" fill="#e5e7eb">enhanced_secrets</text><text x="1280" y="521.0" font-size="11" fill="#9ca3af" text-anchor="end">1281 lines · 5 in</text>
 <text x="800.0" y="540.0" font-size="11.5" fill="#e5e7eb">sanitizer</text><text x="1280" y="540.0" font-size="11" fill="#9ca3af" text-anchor="end">347 lines · 20 in</text>
 <text x="800.0" y="559.0" font-size="11.5" fill="#e5e7eb">validator</text><text x="1280" y="559.0" font-size="11" fill="#9ca3af" text-anchor="end">506 lines · 13 in</text>
-<text x="800.0" y="578.0" font-size="11.5" fill="#e5e7eb">config</text><text x="1280" y="578.0" font-size="11" fill="#9ca3af" text-anchor="end">634 lines · 8 in</text>
+<text x="800.0" y="578.0" font-size="11.5" fill="#e5e7eb">config</text><text x="1280" y="578.0" font-size="11" fill="#9ca3af" text-anchor="end">647 lines · 8 in</text>
 <text x="800.0" y="597.0" font-size="11.5" fill="#e5e7eb">notifications</text><text x="1280" y="597.0" font-size="11" fill="#9ca3af" text-anchor="end">603 lines · 8 in</text>
 <text x="800.0" y="627.0" font-size="10" fill="#9ca3af" font-weight="600">BETWEEN LAYERS — imports crossing a boundary</text>
 <text x="800.0" y="646.0" font-size="11.5" fill="#e5e7eb">handlers → core</text><rect x="996.0" y="638.0" width="250.0" height="8" rx="2" fill="#22d3ee" opacity="0.55"/><text x="1280" y="646.0" font-size="11" fill="#9ca3af" text-anchor="end">67</text>

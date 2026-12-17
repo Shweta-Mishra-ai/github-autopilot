@@ -295,7 +295,7 @@ Reported cost in local mode is always `0`.
 | | |
 |---|---|
 | Modules | 107 |
-| Lines of code | 31,208 |
+| Lines of code | 31,272 |
 | Slash commands | 27 |
 | MCP tools | 9 |
 | Internal imports | 417 |

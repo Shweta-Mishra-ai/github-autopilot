@@ -26,6 +26,17 @@ APP_ID = os.environ.get("GITHUB_APP_ID", "")
 PRIVATE_KEY = os.environ.get("GITHUB_PRIVATE_KEY", "").replace("\\n", "\n")
 
 _token_cache: dict = {}
+# A token is handed out only while more than this many seconds of it are left.
+_TOKEN_MIN_LEFT = 300
+# Bounded. A token was kept after it could no longer be handed out, and nothing
+# freed it: the process held one entry and one fetch lock for every
+# installation it had ever served, for as long as it ran. Tokens that can no
+# longer be used, and the fetch locks of installations with no token held, are
+# now dropped every _TOKEN_PRUNE_INTERVAL; and at most _TOKEN_CACHE_MAX
+# installations are held, the token fetched longest ago going first.
+_TOKEN_CACHE_MAX = 2000
+_TOKEN_PRUNE_INTERVAL = 300.0
+_last_token_prune = 0.0
 
 # Two levels, deliberately.
 #
@@ -48,16 +59,41 @@ def _fetch_lock_for(installation_id: int) -> threading.Lock:
     with _cache_lock:
         lock = _fetch_locks.get(installation_id)
         if lock is None:
+            # Before the new lock goes in, so this pass cannot drop it.
+            _prune_tokens(time.time())
             lock = threading.Lock()
             _fetch_locks[installation_id] = lock
         return lock
 
 
+def _prune_tokens(now: float) -> None:
+    """
+    Free what can no longer be used. Caller holds _cache_lock.
+
+    Runs every _TOKEN_PRUNE_INTERVAL, or at once when either dict is over the
+    ceiling. A fetch lock is kept while a thread holds it, and while its
+    installation has a token held. One dropped between a thread getting it and
+    acquiring it costs, at most, a second request for the same token.
+    """
+    global _last_token_prune
+    over = len(_token_cache) > _TOKEN_CACHE_MAX or len(_fetch_locks) > _TOKEN_CACHE_MAX
+    if not over and now - _last_token_prune < _TOKEN_PRUNE_INTERVAL:
+        return
+    _last_token_prune = now
+    for k in [k for k, e in _token_cache.items() if e["expires"] <= now + _TOKEN_MIN_LEFT]:
+        del _token_cache[k]
+    while len(_token_cache) > _TOKEN_CACHE_MAX:
+        del _token_cache[next(iter(_token_cache))]
+    for k in [k for k, lk in _fetch_locks.items() if k not in _token_cache and not lk.locked()]:
+        del _fetch_locks[k]
+
+
 def _cached_token(installation_id: int) -> str:
-    """A token with more than 5 minutes left, or "". Holds the lock briefly."""
+    """A token with more than _TOKEN_MIN_LEFT seconds left, or "". Holds the
+    lock briefly."""
     with _cache_lock:
         cached = _token_cache.get(installation_id)
-    if cached and cached["expires"] > time.time() + 300:
+    if cached and cached["expires"] > time.time() + _TOKEN_MIN_LEFT:
         return cached["token"]
     return ""
 
@@ -119,7 +155,12 @@ def get_installation_token(installation_id: int) -> str:
             "permissions": data.get("permissions") or {},
         }
         with _cache_lock:
+            # Re-inserted, not updated in place: the dict's order is then the
+            # order tokens were fetched in, and its first entry is the one the
+            # cap drops.
+            _token_cache.pop(installation_id, None)
             _token_cache[installation_id] = entry
+            _prune_tokens(time.time())
         log.info(f"auth.token_fetched installation_id={installation_id}")
         return token
 

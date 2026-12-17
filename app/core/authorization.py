@@ -31,6 +31,11 @@ log = logging.getLogger(__name__)
 _perm_cache: dict[tuple, tuple] = {}  # {(repo, user): (perm, timestamp)}
 _perm_lock = threading.Lock()
 _PERM_TTL = 300  # 5 minutes
+# A ceiling on entries, whatever the traffic: the TTL alone bounds the cache by
+# how many (repo, user) pairs ask within two TTLs (expired entries are freed
+# only every _PERM_PRUNE_INTERVAL). About 290 bytes each. Past the ceiling the
+# entry looked up longest ago goes; it is the next to expire anyway.
+_PERM_CACHE_MAX = 5000
 
 
 MAINTAINER_PERMISSIONS = {"admin", "maintain", "write"}
@@ -111,7 +116,12 @@ def get_user_permission(repo: str, username: str, token: str) -> str:
     if cacheable:
         with _perm_lock:
             _prune_perm_cache(now)
+            # Re-inserted, not updated in place: the dict's order is then the
+            # order of the lookups, and its first entry is the one the cap drops.
+            _perm_cache.pop(cache_key, None)
             _perm_cache[cache_key] = (perm, now)
+            while len(_perm_cache) > _PERM_CACHE_MAX:
+                del _perm_cache[next(iter(_perm_cache))]
 
     return perm
 

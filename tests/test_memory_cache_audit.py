@@ -2,7 +2,9 @@
 Memory and cache management: every store that grows with traffic is bounded,
 and a restore keeps the invariants remember() keeps.
 
-Each test here failed on the code before the fix.
+Each test here failed on the code before the fix, except those marked
+"Guard": they pin a property a fix could break, and the old code had by
+doing nothing (it never dropped anything).
 """
 
 import hashlib
@@ -10,6 +12,7 @@ import json
 import logging
 import time
 from dataclasses import asdict
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -163,3 +166,177 @@ class TestIpLimiterIsBounded:
             limiter.check_ip_rate_limit(f"2001:db8::{i:x}")  # churn
             allowed += limiter.check_ip_rate_limit("203.0.113.9")
         assert allowed == limit
+
+
+# ── Caches keyed by repo, user or installation have a ceiling ────────────────
+#
+# A TTL bounds a cache by throughput, not by size: expired entries are freed
+# only every prune interval, so it holds up to two TTLs of distinct keys. On a
+# running server at ~21 events/s the config cache grew for ten minutes, to
+# 12,850 entries (35.7 MB, all of the worker's growth), before pruning began.
+
+
+@pytest.fixture
+def cfg(monkeypatch):
+    import app.core.config as cfg
+
+    monkeypatch.setattr(cfg, "_CONFIG_CACHE_MAX", 20, raising=False)
+    cfg.invalidate_config_cache()
+    yield cfg
+    cfg.invalidate_config_cache()
+
+
+def _load_configs(cfg, repos) -> list:
+    """load_config for each repo, none of which has a config file. Returns the
+    GitHub reads it made."""
+    from app.github.client import GitHubError
+
+    reads = []
+
+    def missing(path, token):
+        reads.append(path)
+        raise GitHubError("Not Found", 404)
+
+    with patch("app.github.client.gh_get", side_effect=missing):
+        for repo in repos:
+            cfg.load_config(repo, "tok")
+    return reads
+
+
+class TestTheConfigCacheHasACeiling:
+    def test_distinct_repos_within_one_ttl_cannot_grow_it(self, cfg):
+        _load_configs(cfg, [f"o/r{i}" for i in range(50)])
+        assert len(cfg._config_cache) == 20
+
+    def test_the_repos_fetched_last_are_kept_and_still_served(self, cfg):
+        _load_configs(cfg, [f"o/r{i}" for i in range(50)])
+        assert list(cfg._config_cache) == [f"o/r{i}" for i in range(30, 50)]
+        assert _load_configs(cfg, [f"o/r{i}" for i in range(30, 50)]) == []
+
+    def test_a_refetched_repo_counts_as_fetched_now(self, cfg):
+        _load_configs(cfg, [f"o/r{i}" for i in range(20)])
+        config, _ = cfg._config_cache["o/r0"]
+        cfg._config_cache["o/r0"] = (config, time.time() - cfg._CONFIG_TTL - 1)  # expired
+        assert _load_configs(cfg, ["o/r0"]) == ["/repos/o/r0/contents/.ai-repo-manager.yml"]
+        _load_configs(cfg, ["o/new"])  # one over the cap
+        # Updated in place, o/r0 kept its first-fetched position and would be
+        # dropped although it was fetched a moment ago.
+        assert "o/r0" in cfg._config_cache
+        assert "o/r1" not in cfg._config_cache
+
+
+@pytest.fixture
+def perms(monkeypatch):
+    import app.core.authorization as auth
+
+    monkeypatch.setattr(auth, "_PERM_CACHE_MAX", 20, raising=False)
+    auth.invalidate_permission_cache()
+    yield auth
+    auth.invalidate_permission_cache()
+
+
+def _check_permissions(auth, users) -> list:
+    reads = []
+
+    def answer(path, token):
+        reads.append(path)
+        return {"permission": "write"}
+
+    with patch("app.core.authorization.gh_get", side_effect=answer):
+        for user in users:
+            assert auth.get_user_permission("o/r", user, "tok") == "write"
+    return reads
+
+
+class TestThePermissionCacheHasACeiling:
+    def test_distinct_users_within_one_ttl_cannot_grow_it(self, perms):
+        _check_permissions(perms, [f"user{i}" for i in range(50)])
+        assert len(perms._perm_cache) == 20
+
+    def test_the_users_checked_last_are_kept_and_still_served(self, perms):
+        _check_permissions(perms, [f"user{i}" for i in range(50)])
+        assert [u for _, u in perms._perm_cache] == [f"user{i}" for i in range(30, 50)]
+        assert _check_permissions(perms, [f"user{i}" for i in range(30, 50)]) == []
+
+    def test_a_rechecked_user_counts_as_checked_now(self, perms):
+        _check_permissions(perms, [f"user{i}" for i in range(20)])
+        perm, _ = perms._perm_cache[("o/r", "user0")]
+        perms._perm_cache[("o/r", "user0")] = (perm, time.time() - perms._PERM_TTL - 1)
+        assert len(_check_permissions(perms, ["user0"])) == 1  # expired: asked again
+        _check_permissions(perms, ["newcomer"])  # one over the cap
+        assert ("o/r", "user0") in perms._perm_cache
+        assert ("o/r", "user1") not in perms._perm_cache
+
+
+@pytest.fixture
+def tokens(monkeypatch):
+    from app.github import auth
+
+    monkeypatch.setattr(auth, "_TOKEN_CACHE_MAX", 20, raising=False)
+    auth.clear_token_cache()
+    yield auth
+    auth.clear_token_cache()
+
+
+def _fetch_tokens(auth, installation_ids) -> list:
+    """get_installation_token for each id. Returns the token requests made."""
+    posts = []
+
+    def post(url, **kw):
+        posts.append(url)
+        r = MagicMock()
+        r.json.return_value = {"token": f"tok-{len(posts)}", "permissions": {"issues": "write"}}
+        r.raise_for_status.return_value = None
+        return r
+
+    with (
+        patch("app.github.auth.requests.post", side_effect=post),
+        patch("app.github.auth.get_jwt", return_value="jwt"),
+    ):
+        for installation_id in installation_ids:
+            assert auth.get_installation_token(installation_id)
+    return posts
+
+
+class TestTheTokenCacheFreesWhatItCannotUse:
+    def test_installations_beyond_the_ceiling_cannot_grow_it(self, tokens):
+        _fetch_tokens(tokens, range(50))
+        assert len(tokens._token_cache) == 20
+        assert len(tokens._fetch_locks) <= 21  # the newest lock goes in after a pass
+
+    def test_the_tokens_fetched_last_are_kept_and_still_served(self, tokens):
+        _fetch_tokens(tokens, range(50))
+        assert list(tokens._token_cache) == list(range(30, 50))
+        assert _fetch_tokens(tokens, range(30, 50)) == []
+
+    def test_a_refetched_token_counts_as_fetched_now(self, tokens):
+        _fetch_tokens(tokens, range(20))
+        tokens._token_cache[0]["expires"] = time.time() + 60  # too little left to hand out
+        assert len(_fetch_tokens(tokens, [0])) == 1
+        _fetch_tokens(tokens, [99])  # one over the cap
+        assert 0 in tokens._token_cache
+        assert 1 not in tokens._token_cache
+
+    def test_an_expired_token_and_its_lock_are_freed(self, tokens):
+        _fetch_tokens(tokens, [1, 2])
+        tokens._token_cache[1]["expires"] = time.time() - 1  # 1 never came back
+        tokens._last_token_prune = 0.0
+        _fetch_tokens(tokens, [3])
+        assert 1 not in tokens._token_cache and 1 not in tokens._fetch_locks
+        assert 2 in tokens._token_cache and 2 in tokens._fetch_locks
+
+    def test_a_lock_a_thread_holds_is_never_dropped(self, tokens):
+        """Guard."""
+        held = tokens._fetch_lock_for(9)  # 9 has no token yet: fetching
+        with held:
+            tokens._last_token_prune = 0.0
+            _fetch_tokens(tokens, [3])
+            assert tokens._fetch_locks.get(9) is held
+
+    def test_pruning_is_amortised_not_per_call(self, tokens):
+        """Guard."""
+        _fetch_tokens(tokens, [1])
+        tokens._token_cache[1]["expires"] = time.time() - 1
+        tokens._last_token_prune = time.time()  # just pruned
+        _fetch_tokens(tokens, [2])
+        assert 1 in tokens._token_cache, "pruned again immediately"

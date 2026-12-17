@@ -344,7 +344,7 @@
       "id": "app.core.authorization",
       "path": "app/core/authorization.py",
       "layer": "core",
-      "loc": 229,
+      "loc": 239,
       "functions": 5,
       "classes": 0,
       "is_package": false,
@@ -391,7 +391,7 @@
       "id": "app.core.config",
       "path": "app/core/config.py",
       "layer": "core",
-      "loc": 634,
+      "loc": 647,
       "functions": 9,
       "classes": 2,
       "is_package": false,
@@ -854,8 +854,8 @@
       "id": "app.github.auth",
       "path": "app/github/auth.py",
       "layer": "github",
-      "loc": 197,
-      "functions": 7,
+      "loc": 238,
+      "functions": 8,
       "classes": 0,
       "is_package": false,
       "fan_in": 12,
@@ -3971,7 +3971,7 @@
   "stats": {
     "modules": 107,
     "edges": 417,
-    "total_loc": 31208,
+    "total_loc": 31272,
     "layers": [
       "ai",
       "core",
@@ -4022,7 +4022,7 @@
       },
       {
         "id": "app.core.config",
-        "loc": 634,
+        "loc": 647,
         "fan_in": 8,
         "fan_out": 2
       },

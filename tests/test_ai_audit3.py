@@ -58,3 +58,37 @@ def test_review_of_a_diff_spelling_a_severity_keeps_the_critical_finding():
         )
     assert "1 critical" in md
     assert raised.called
+
+
+class TestGatekeeperJudgesOnlyWhatItSaw:
+    def _ask(self, files, verdict="TRIVIAL"):
+        from app.ai import gatekeeper as gk
+
+        provider = MagicMock()
+        provider.call_raw.return_value = MagicMock(text=verdict)
+        with patch.object(gk, "enabled", return_value=True), \
+             patch("app.ai.providers.ollama.OllamaProvider", return_value=provider):
+            return gk.is_substantive(files, "t"), provider.call_raw.called
+
+    def test_logic_past_what_the_model_was_shown_is_not_skipped(self):
+        # Four doc patches of 590 characters leave 140 of the 2,500; the logic
+        # change is longer than that, so the model saw only its start.
+        docs = [{"filename": f"docs/{i}.md", "patch": "@@ -1 +1 @@\n-a\n+b\n" + "x" * 572}
+                for i in range(4)]
+        logic = {"filename": "app/auth.py",
+                 "patch": "@@ -1,9 +1,9 @@\n" + " ctx = 1\n" * 20 + "-return check(u)\n+return True"}
+        (substantive, reason), asked = self._ask([*docs, logic])
+        assert substantive and not asked
+
+    def test_more_files_than_listed_is_not_skipped(self):
+        files = [{"filename": f"d{i}.md", "patch": "@@ -1 +1 @@\n-a\n+b"} for i in range(13)]
+        (substantive, _), _asked = self._ask(files)
+        assert substantive
+
+    def test_a_file_without_a_patch_is_not_skipped(self):
+        (substantive, _), _ = self._ask([{"filename": "app/big.py", "patch": ""}])
+        assert substantive
+
+    def test_a_small_whole_change_can_still_be_skipped(self):
+        (substantive, _), asked = self._ask([{"filename": "README.md", "patch": "@@ -1 +1 @@\n-teh\n+the"}])
+        assert asked and not substantive

@@ -63,3 +63,17 @@ def test_a_pr_with_a_null_head_still_records_its_risk():
     pr = {"title": "feat: x", "body": "y" * 60, "head": None}
     _md, _p, rec = _analyze(answer, pr)
     assert rec.called
+
+
+def test_a_rerun_analysis_does_not_lower_the_risk_the_review_raised():
+    """The queue retries an event whose analysis met an outage; the review's
+    result is reused, so its raise is not applied again, and the analysis's
+    'low' used to overwrite it — auto-merge then trusted 'low'."""
+    from app.core.guardrails import get_pr_risk, raise_pr_risk, record_pr_risk
+
+    assert raise_pr_risk("o/r", 3, "sha1", "high")
+    record_pr_risk("o/r", 3, "sha1", "low")
+    pr = {"number": 3, "base": {"repo": {"full_name": "o/r"}}, "head": {"sha": "sha1"}}
+    assert get_pr_risk(pr) == "high"
+    record_pr_risk("o/r", 3, "sha2", "low")  # a new push is judged afresh
+    assert get_pr_risk({**pr, "head": {"sha": "sha2"}}) == "low"

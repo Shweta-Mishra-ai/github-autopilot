@@ -334,13 +334,30 @@ def _risk_key(repo: str, pr_number, head_sha: str) -> str:
 
 
 def record_pr_risk(repo: str, pr_number, head_sha: str, risk: str) -> None:
-    """Store the analysed risk level. Never raises — advisory data."""
+    """
+    Store the analysed risk level. Never raises — advisory data.
+
+    Never LOWERS the level already recorded for this head. The review raises
+    it to high on a critical finding (raise_pr_risk); when the analysis then
+    ran again for the same commit — the queue's retry after it met an outage,
+    with the review's result reused and not re-applied — its "low" overwrote
+    that high, and auto-merge restricted to low risk would merge the commit
+    the review had flagged. One commit's risk is the highest any evidence
+    about it gave; a new push is a new key.
+    """
     if not (repo and head_sha and risk):
         return
     try:
         from app.core.redis_client import get_redis
 
-        get_redis().set(_risk_key(repo, pr_number, head_sha), str(risk).lower(), ex=_RISK_TTL)
+        r = get_redis()
+        key = _risk_key(repo, pr_number, head_sha)
+        new = str(risk).lower()
+        current = r.get(key)
+        current = (current.decode() if isinstance(current, bytes) else current) or ""
+        if _RISK_RANK.get(current.lower(), -1) > _RISK_RANK.get(new, -1):
+            return
+        r.set(key, new, ex=_RISK_TTL)
     except Exception as e:
         log.debug(f"guardrails.record_pr_risk_failed repo={repo} pr={pr_number}: {e}")
 

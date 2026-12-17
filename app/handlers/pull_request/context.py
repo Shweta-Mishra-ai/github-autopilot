@@ -120,7 +120,12 @@ def fetch_file(repo: str, path: str, ref: str, token: str, get) -> str:
     an aid to the review, and its absence must not cost the review itself.
     """
     try:
-        data = get(f"/repos/{repo}/contents/{path}?ref={ref}", token)
+        from urllib.parse import quote
+
+        # Quoted: a PR's file names are the author's, and "a.py?ref=main#"
+        # fetched a.py from main instead of the PR's head, while "#" or a
+        # space broke the request outright.
+        data = get(f"/repos/{repo}/contents/{quote(path, safe='/')}?ref={quote(ref)}", token)
         if not isinstance(data, dict) or data.get("encoding") != "base64":
             return ""
         if int(data.get("size") or 0) > MAX_FILE_BYTES:

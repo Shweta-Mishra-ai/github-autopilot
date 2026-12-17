@@ -79,3 +79,11 @@ class TestTheSameDefectOnAnotherLineIsAnotherFinding:
 
 def test_finding_key_reads_the_commented_line_from_the_hunk():
     assert rv._commented_code({"diff_hunk": "@@ -1 +1,2 @@\n x = 0\n+y = f(x)\n"}) == "y = f(x)"
+
+
+def test_fetch_file_quotes_the_path():
+    from app.handlers.pull_request.context import fetch_file
+
+    seen = []
+    fetch_file("o/r", "a b/x.py?ref=main#", "sha", "t", lambda url, tok: seen.append(url))
+    assert seen == ["/repos/o/r/contents/a%20b/x.py%3Fref%3Dmain%23?ref=sha"]

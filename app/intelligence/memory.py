@@ -375,6 +375,53 @@ def count(repo: str) -> int:
         return 0
 
 
+def replace_items(r, repo: str, raw_items: list) -> int:
+    """
+    Make `raw_items` (newest first) this repo's whole memory. Returns how many
+    were kept.
+
+    The one place besides remember() that writes the list, so it keeps the
+    same invariants: at most MEMORY_MAX_ITEMS, no two items with the same
+    text, and a write-dedup index holding exactly the hashes of the items in
+    the list, with its TTL. A backup restore wrote the list directly and kept
+    none of them: a backup larger than the cap was restored whole, items it
+    restored could be stored a second time, and the hashes of items it
+    replaced stayed behind, so those facts were refused as "duplicate" forever
+    — the eviction bug remember() fixed, back through the restore.
+    """
+    kept, digests, unreadable = [], [], 0
+    for raw in raw_items:
+        text_raw = _decode(raw)
+        item = MemoryItem.from_json(text_raw)
+        if not item or not item.text:
+            # Never written by remember() (it always sets id and text), so it
+            # came from a hand-edited or foreign backup. recall() skips it, so
+            # keeping it would only displace a real memory under the cap.
+            # Counted, not silently dropped; the content is not logged.
+            unreadable += 1
+            continue
+        digest = hashlib.sha256(item.text.encode()).hexdigest()[:16]
+        if digest in digests:
+            continue
+        kept.append(text_raw)
+        digests.append(digest)
+        if len(kept) >= MEMORY_MAX_ITEMS:
+            break
+
+    if unreadable:
+        log.warning(f"memory.replace_skipped_unreadable repo={repo} count={unreadable}")
+    r.delete(_key(repo), _hash_key(repo))
+    if not kept:
+        r.srem(_REPO_SET_KEY, repo)
+        return 0
+    for text_raw in reversed(kept):  # lpush reverses, so the newest ends first
+        r.lpush(_key(repo), text_raw)
+    r.sadd(_hash_key(repo), *digests)
+    r.expire(_hash_key(repo), _HASH_TTL)
+    _index_repo(r, repo)
+    return len(kept)
+
+
 def clear(repo: str) -> None:
     """
     Drop this repo's memory, its write-dedup index, and its index entry.

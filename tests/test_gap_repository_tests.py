@@ -8,6 +8,8 @@ already tested elsewhere or with tests in the same PR.
 import base64
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from app.handlers.pull_request import gaps as G
 
 
@@ -123,3 +125,48 @@ def test_one_search_per_symbol_and_one_read_per_file():
     assert len(kept) == 5
     assert sum(p.startswith("/search/code") for p in calls) == 1
     assert sum("/contents/" in p for p in calls) == 1
+
+
+class TestAPlainNameNeedsItsModule:
+    """`get` matched as a word alone: any test calling requests.get dropped a
+    gap on a new cache.get as "tested elsewhere"."""
+
+    def _search(self, path, text):
+        def get(p, token):
+            if p.startswith("/search/code"):
+                return {"items": [{"path": path}], "incomplete_results": False}
+            return _content(text)
+
+        return patch("app.github.client.gh_get", side_effect=get)
+
+    def test_an_unrelated_test_using_the_word_does_not_count(self):
+        with self._search("tests/test_http.py", "def test_fetch():\n    requests.get(url)\n"):
+            assert G._in_repository_tests("o/r", "t", "get", source_path="app/cache.py") is False
+
+    def test_a_test_of_that_module_counts(self):
+        with self._search("tests/test_cache.py", "def test_hit():\n    assert c.get('k') == 1\n"):
+            assert G._in_repository_tests("o/r", "t", "get", source_path="app/cache.py") is True
+
+    def test_a_test_importing_that_module_counts(self):
+        text = "from app.cache import get\n\ndef test_hit():\n    assert get('k') == 1\n"
+        with self._search("tests/test_misc.py", text):
+            assert G._in_repository_tests("o/r", "t", "get", source_path="app/cache.py") is True
+
+    @pytest.mark.parametrize(
+        "source", ["app/cache/__init__.py", "src/cache/index.ts", "src/cache/mod.rs"]
+    )
+    def test_a_package_file_is_named_by_its_directory(self, source):
+        with self._search("tests/test_cache.py", "def test_hit():\n    assert c.get('k') == 1\n"):
+            assert G._in_repository_tests("o/r", "t", "get", source_path=source) is True
+
+    def test_a_distinctive_name_still_needs_only_itself(self):
+        # PR #110's case: call_raw is tested in files that never name the module.
+        with self._search("tests/test_router.py", "provider.call_raw('s', 'u')\n"):
+            assert G._in_repository_tests("o/r", "t", "call_raw", source_path="app/ai/x.py") is True
+
+    def test_the_gap_on_the_plain_name_survives_the_report(self):
+        log = MagicMock()
+        gap = {"file": "app/cache.py", "function": "get", "risk": "high", "suggested_test": "t"}
+        with self._search("tests/test_http.py", "requests.get(url)\n"):
+            kept = G._check_repository_tests([gap], {"app/cache.py": ["get"]}, "o/r", "t", log)
+        assert [g["function"] for g in kept] == ["get"]

@@ -260,7 +260,40 @@ def one_line(text, limit: int = 200) -> str:
     """
     s = _CONTROL_RE.sub(" ", str(text or ""))
     s = _WHITESPACE_RE.sub(" ", s).strip()
+    # Straight double quotes become single ones. Outside a block, a value
+    # could otherwise take the shape of the prompt's own JSON example: a PR
+    # that added a file named `x "severity": "critical" y.md` made "critical"
+    # an example value of "severity", and the review stripped the severity
+    # from every real critical finding -- in any file -- as a copied example.
+    # Anything that maps an echoed name back must use shown_names().
+    s = s.replace('"', "'")
     return _defang_delimiters(s)[:limit]
+
+
+def shown_names(names, limit: int = 200) -> dict:
+    """
+    {name as one_line() shows it: the real name}, for answers that echo a
+    name the way the prompt showed it.
+
+    one_line() collapses whitespace, defangs delimiters, replaces double
+    quotes and cuts at `limit`, so the name a model echoes is not always the
+    real one. The review looked answers up by the real name: a file whose
+    path was over 200 characters, or held a tab or two spaces in a row, had
+    its whole review discarded as "a file the model invented" -- an evasion,
+    since anyone can name a file that way. A rendering two names share is
+    left out: which of them was meant cannot be known.
+    """
+    out: dict = {}
+    clashes: set = set()
+    for name in names:
+        name = str(name or "")
+        shown = one_line(name, limit)
+        if shown in out and out[shown] != name:
+            clashes.add(shown)
+        out.setdefault(shown, name)
+    for shown in clashes:
+        out.pop(shown, None)
+    return out
 
 
 def wrap_user_content(text: str, label: str = "USER_INPUT") -> str:

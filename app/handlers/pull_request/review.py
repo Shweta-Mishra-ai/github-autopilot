@@ -12,7 +12,7 @@ from __future__ import annotations
 from .errors import SectionUnavailable
 from app.ai.router import MAX_USER_CHARS, prompt_budget, router
 from app.ai.validator import is_unusable, validate_code_review
-from app.core.sanitizer import one_line, quiet_mentions, wrap_user_content
+from app.core.sanitizer import one_line, quiet_mentions, shown_names, wrap_user_content
 from app.github.client import gh_get, gh_post
 
 from .classify import _is_generated, _review_sort_key
@@ -552,20 +552,25 @@ def _review_code(pr, repo, pr_number, files, token, config, gate, context, log):
     # the analysis alone, so a PR the review flagged for SQL injection stayed
     # "low" and /merge, restricted to low-risk PRs, would still merge it.
     severe = 0
+    # The model echoes names as the prompt showed them (one_line), which is
+    # not always the real name: see sanitizer.shown_names.
+    shown = shown_names(by_name)
     by_base: dict = {}
     for name in by_name:
-        by_base.setdefault(name.rsplit("/", 1)[-1], []).append(name)
+        by_base.setdefault(name.rsplit("/", 1)[-1], set()).add(name)
+    for seen_as, name in shown.items():
+        by_base.setdefault(seen_as.rsplit("/", 1)[-1], set()).add(name)
     for entry in batch.get("files") or []:
         # str(): a file given as a list or an object raised "unhashable type"
         # here, and one malformed entry lost the review of every file.
         name = str(entry.get("file") or "") if isinstance(entry, dict) else ""
-        f = by_name.get(name)
+        f = by_name.get(name) or by_name.get(shown.get(name))
         if not f and isinstance(entry, dict):
             # Models often drop the directory ("orders.py" for
             # "app/orders.py"). An unambiguous basename is that file; the
             # entry — a critical finding included — was skipped as invented.
-            same = by_base.get(name.rsplit("/", 1)[-1], [])
-            f = by_name[same[0]] if len(same) == 1 else None
+            same = by_base.get(name.rsplit("/", 1)[-1], set())
+            f = by_name[next(iter(same))] if len(same) == 1 else None
         if not f:
             # The model named a file that isn't in this PR. Don't render a
             # review for something it invented.

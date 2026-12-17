@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 
-from app.core.sanitizer import one_line, wrap_user_content
+from app.core.sanitizer import one_line, shown_names, wrap_user_content
 from app.github.helpers import fmt_error
 
 from ._client import gh_get
@@ -116,6 +116,9 @@ Return JSON:
                 x for x in split_sentences(notes) if not re.search(r"\bmigrat", x, re.I)
             )
         known = set((tree or {}).get("files") or []) | {f.get("filename", "") for f in files}
+        # The prompt showed names through one_line; a name echoed as shown is
+        # not "absent" (see sanitizer.shown_names).
+        known |= set(shown_names(known))
         named = sorted(set(_FILE_REF.findall(f"{summary}\n{notes}")))
         absent = (
             [n for n in named if n not in known and not any(k.endswith("/" + n) for k in known)]

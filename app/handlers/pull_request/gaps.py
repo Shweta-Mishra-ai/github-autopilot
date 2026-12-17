@@ -12,7 +12,7 @@ import keyword
 import re
 
 from .errors import SectionUnavailable
-from app.core.sanitizer import one_line, wrap_user_content
+from app.core.sanitizer import one_line, shown_names, wrap_user_content
 from app.ai.router import router
 from app.ai.validator import is_unusable
 
@@ -286,8 +286,21 @@ def _proof_of_gap(gap: dict, source_patch: str, tests_text: str) -> str:
 _REPO_TEST_FILES_READ = 3
 
 
+# A name this plain (`get`, `load`, `run`) is a word half the test suite
+# uses for something else: `requests.get` "tested" a new `cache.get`.
+_PLAIN_NAME = re.compile(r"[a-z]{1,7}")
+
+
+def _module_stem(path: str) -> str:
+    """`app/cache.py` -> `cache`; `src/Cache.test.ts` -> `Cache`. A package's
+    own file is named by its directory: `app/cache/__init__.py` -> `cache`."""
+    parts = path.rsplit("/", 2)
+    stem = parts[-1].split(".", 1)[0]
+    return parts[-2] if stem in ("__init__", "index", "mod") and len(parts) > 1 else stem
+
+
 def _in_repository_tests(
-    repo: str, token: str, symbol: str, files: dict | None = None
+    repo: str, token: str, symbol: str, files: dict | None = None, source_path: str = ""
 ) -> bool | None:
     """
     Whether a test file already in the repository mentions `symbol` by name:
@@ -300,6 +313,10 @@ def _in_repository_tests(
     candidate files on the default branch; each candidate is read and matched
     as a whole word, because the search tokenises `_extract_json` into
     `extract` and `json` and would otherwise count any file with both words.
+
+    A plain name (`get`, `load`) must also come with its module: a test file
+    whose path or text names the module stem as a word. Matched as a word
+    alone, any test calling `requests.get` dropped a gap on a new `cache.get`.
     """
     try:
         import base64
@@ -316,6 +333,8 @@ def _in_repository_tests(
             if isinstance(i, dict) and _is_test_file(str(i.get("path") or ""))
         ]
         word = re.compile(rf"\b{re.escape(symbol)}\b")
+        stem = _module_stem(source_path) if _PLAIN_NAME.fullmatch(symbol) else ""
+        module = re.compile(rf"(?<![A-Za-z0-9]){re.escape(stem)}(?![A-Za-z0-9])") if stem else None
         files = {} if files is None else files  # path -> text, shared across one event
         for path in paths[:_REPO_TEST_FILES_READ]:
             if path not in files:
@@ -323,7 +342,9 @@ def _in_repository_tests(
                 files[path] = base64.b64decode((data or {}).get("content") or "").decode(
                     "utf-8", "replace"
                 )
-            if word.search(files[path]):
+            if word.search(files[path]) and (
+                module is None or module.search(path) or module.search(files[path])
+            ):
                 return True
         if found.get("incomplete_results") or len(paths) > _REPO_TEST_FILES_READ:
             return None
@@ -437,9 +458,12 @@ def _check_repository_tests(gaps, symbols, repo, token, log, functions_in=None) 
         if not name:
             log.info(f"test_gaps.not_a_changed_symbol function={g.get('function')!r} -> dropped")
             continue
-        if name not in verdicts:
-            verdicts[name] = _in_repository_tests(repo, token, name, files)
-        tested = verdicts[name]
+        source = str(g.get("file", ""))
+        # Keyed with the module: a plain name's verdict depends on it.
+        key = (name, _module_stem(source) if _PLAIN_NAME.fullmatch(name) else "")
+        if key not in verdicts:
+            verdicts[key] = _in_repository_tests(repo, token, name, files, source)
+        tested = verdicts[key]
         if tested:
             log.info(f"test_gaps.tested_elsewhere function={name} -> dropped")
             continue
@@ -667,6 +691,15 @@ Only report real gaps. If tests are adequate, set has_gaps to false.""",
     # file, a README or a file this PR deletes was let through because the
     # file was in the PR, and rendered against that file.
     changed = {f.get("filename", "") for f in source_files}
+    # Back to the real name first: the excerpts show names through one_line,
+    # and every lookup below is by the real one (see sanitizer.shown_names).
+    shown = shown_names(changed)
+    gaps = [
+        {**g, "file": shown[str(g.get("file", ""))]}
+        if str(g.get("file", "")) not in changed and str(g.get("file", "")) in shown
+        else g
+        for g in gaps
+    ]
     known = [g for g in gaps if str(g.get("file", "")) in changed]
     if len(known) != len(gaps):
         log.warning(f"test_gaps.unknown_file_skipped n={len(gaps) - len(known)}")

@@ -52,20 +52,43 @@ def diff_excerpt_coverage(files: list, budget: int) -> tuple[str, int, int]:
     first file that no longer fitted: at 16 files the analysis model was shown
     NO diff — "(no diff available)" — and still answered a risk level that
     gated auto-merge. Every file that does not fit is now named as not shown.
+
+    The files left out are the least important ones, not the most. The share
+    was an even split of what remained over the files still to come, so under
+    a tight budget the FIRST files in review order -- the most important --
+    were the ones that fell below the minimum, and the smallest diffs were
+    shown in their place: of 30 changed files, the 12 smallest were read and
+    the 18 largest were not. Which files fit is now decided first, most
+    important first; the budget is then shared among them.
     """
     from .classify import _review_sort_key
 
     with_patch = sorted((f for f in files if f.get("patch")), key=_review_sort_key, reverse=True)
-    parts: list[str] = []
-    omitted: list[str] = []
+    headers = [f"### {one_line(f.get('filename', '?'))}\n" for f in with_patch]
+    # What a file needs to be shown at all: its header, its separator and the
+    # start of its diff (all of it, when it is shorter than the minimum).
+    floors = [
+        len(h) + 2 + min(len(f.get("patch") or ""), _MIN_DIFF_SHARE)
+        for f, h in zip(with_patch, headers, strict=True)
+    ]
     # Room for the "not shown" note, so the excerpt stays within budget.
-    left = budget - 260 if len(with_patch) * _MIN_DIFF_SHARE > budget else budget
-    for i, f in enumerate(with_patch):
-        header = f"### {one_line(f.get('filename', '?'))}\n"
-        share = left // (len(with_patch) - i) - len(header) - 2
-        if share < _MIN_DIFF_SHARE:
-            omitted.append(one_line(f.get("filename", "?")))
-            continue
+    left = budget if sum(floors) <= budget else budget - 260
+    kept: list[int] = []
+    omitted: list[str] = []
+    need = 0
+    for i, floor in enumerate(floors):
+        if need + floor <= left:
+            kept.append(i)
+            need += floor
+        else:
+            omitted.append(one_line(with_patch[i].get("filename", "?")))
+    parts: list[str] = []
+    for pos, i in enumerate(kept):
+        f, header = with_patch[i], headers[i]
+        # Its own minimum plus an even part of what the minimums leave over;
+        # what a short diff does not use passes on to the files after it.
+        surplus = max(left - sum(floors[j] for j in kept[pos:]), 0)
+        share = floors[i] - len(header) - 2 + surplus // (len(kept) - pos)
         patch = f.get("patch") or ""
         body = patch[:share]
         if len(patch) > share:

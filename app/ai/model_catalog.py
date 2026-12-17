@@ -245,9 +245,16 @@ def best_model(provider: str, tier: str = "quality", *, exclude: tuple[str, ...]
 
     # Descending, so that within one preference bucket the later version wins
     # (qwen3.8 over qwen3.6). `min` is stable and returns the first of equals,
-    # so iteration order IS the tie-break.
-    candidates.sort(reverse=True)
+    # so iteration order IS the tie-break. Numbers compare as numbers: as text,
+    # "qwen3.9" sorted above "qwen3.10" and the older model was chosen.
+    candidates.sort(key=_version_order, reverse=True)
     return min(candidates, key=lambda m: _rank(provider, tier, m))
+
+
+def _version_order(model_id: str) -> list:
+    """`qwen3.10-32b` -> ['qwen', 3, '.', 10, '-', 32, 'b']: text and numbers
+    alternate in the same positions for every id, so any two compare."""
+    return [int(p) if i % 2 else p for i, p in enumerate(re.split(r"(\d+)", model_id))]
 
 
 def inventory() -> dict[str, list[str]]:

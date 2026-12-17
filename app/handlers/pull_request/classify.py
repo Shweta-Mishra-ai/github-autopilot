@@ -164,10 +164,16 @@ def _review_sort_key(f: dict) -> tuple:
     alphabetically, so `app/a.py` with a two-line tweak would be reviewed
     ahead of `app/z.py` with two hundred changed lines. Size is the best
     available proxy for where the risk is.
+
+    A deleted file goes last whatever its size. Its deletions counted as
+    churn, so a PR that deleted four large files and changed a fifth filled
+    the review's four slots -- and the risk analysis's diff budget -- with
+    code that no longer exists, and the one file with new code in it was
+    never read: deleting enough code hid a change from review.
     """
     filename = f.get("filename", "")
     churn = f.get("additions", 0) + f.get("deletions", 0)
-    return (_file_review_priority(filename), churn)
+    return (f.get("status") != "removed", _file_review_priority(filename), churn)
 
 
 def _blast_radius(files: list) -> str:

@@ -77,3 +77,34 @@ def test_a_rerun_analysis_does_not_lower_the_risk_the_review_raised():
     assert get_pr_risk(pr) == "high"
     record_pr_risk("o/r", 3, "sha2", "low")  # a new push is judged afresh
     assert get_pr_risk({**pr, "head": {"sha": "sha2"}}) == "low"
+
+
+class TestReliabilityCheck:
+    def test_lowercase_todo_is_prose(self):
+        from app.ai.hallucination import check_response
+
+        r = check_response({"risk_reason": "Adds filtering to the todo list view"}, {}, "generic")
+        assert r.warnings == []
+
+    def test_an_analysis_may_name_the_diffs_TODO(self):
+        from app.ai.hallucination import check_response
+
+        r = check_response({"risk_reason": "Removes the TODO in the parser."}, {}, "pr_analysis")
+        assert r.warnings == []
+
+    def test_an_unfinished_answer_is_still_flagged(self):
+        from app.ai.hallucination import check_response
+
+        r = check_response({"fix": "TODO: write the real fix here later"}, {}, "fix")
+        assert "Hallucination signal: todo_in_response" in r.warnings
+
+    def test_runtimes_are_not_files(self):
+        from app.ai.hallucination import check_response
+
+        r = check_response(
+            {"risk_reason": "Upgrades the build to Node.js 20 and Next.js 14."},
+            {"files": ["web/a.js"]}, "pr_analysis",
+        )
+        assert r.warnings == []
+        r = check_response({"risk_reason": "Edits web/b.js."}, {"files": ["web/a.js"]}, "pr_analysis")
+        assert r.warnings == ["References file not in PR: web/b.js"]

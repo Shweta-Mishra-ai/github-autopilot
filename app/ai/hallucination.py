@@ -51,8 +51,10 @@ _HALLUCINATION_PATTERNS = [
     # Placeholder text that should have been filled
     (r"\[insert [^\]]+\]", "placeholder", 0.5),
     (r"\[your [^\]]+\]", "placeholder", 0.5),
-    (r"\bTODO\b", "todo_in_response", 0.2),
-    (r"\bXXX\b", "xxx_placeholder", 0.3),
+    # Case-sensitive (the (?-i:) group): matched without case, every "todo
+    # list" in an answer about a to-do app was an unfinished answer.
+    (r"(?-i:\bTODO\b)", "todo_in_response", 0.2),
+    (r"(?-i:\bXXX\b)", "xxx_placeholder", 0.3),
     # Overly confident claims about runtime behavior
     (r"\bthis will definitely\b", "overconfidence", 0.1),
     (r"\bguaranteed to\b", "overconfidence", 0.1),
@@ -74,6 +76,10 @@ _SHA_REF = re.compile(r"\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*[0-9])[0-9a-f]{7,40}\b")
 # exactly the findings that caught an unfinished branch or an exposed secret.
 _EXEMPT_BY_TYPE = {
     "code_review": frozenset({"todo_in_response", "xxx_placeholder", "placeholder"}),
+    # The analysis describes the diff, and "removes the TODO in parse()" is
+    # the diff's TODO. A placeholder still counts: its description is
+    # written into the PR.
+    "pr_analysis": frozenset({"todo_in_response", "xxx_placeholder"}),
 }
 
 # Minimum field lengths — too short = likely hallucinated
@@ -261,6 +267,16 @@ _FILE_REF = re.compile(
 )
 
 
+# Technology names spelt like files: "Node.js", "Next.js". Each was a "file
+# not in PR" penalty against an answer that named the runtime.
+TECH_NAME = re.compile(
+    r"^(?:node|next|nuxt|vue|react|express|chart|d3|three|ember|backbone|angular|"
+    r"socket|moment|day|p5|pixi|preact|solid|alpine|knockout|meteor|nest|gatsby|"
+    r"svelte|electron|immutable|underscore|lodash)\.js$",
+    re.I,
+)
+
+
 def _extract_file_refs(text: str) -> list[str]:
     """
     Tokens in `text` that name a file.
@@ -271,7 +287,7 @@ def _extract_file_refs(text: str) -> list[str]:
     sentence, each a 0.1 penalty against a correct answer. Attribute access and
     file names share a shape; only the extension tells them apart.
     """
-    return _FILE_REF.findall(text)
+    return [t for t in _FILE_REF.findall(text) if not TECH_NAME.match(t)]
 
 
 def references_unknown_files(response, known_files) -> bool:

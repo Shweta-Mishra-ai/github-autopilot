@@ -113,14 +113,10 @@ _UNPROVABLE = re.compile(
 # benchmarks/bench_parse.py" was dropped from a PR that adds exactly that.
 _PERF_CLAIM = re.compile(r"\b(load[- ]?test\w*|stress[- ]?test\w*|benchmark\w*)\b", re.I)
 _PERF_FILE = re.compile(r"bench|load[_-]?test|stress|locust|perf", re.I)
-# Technology names spelt like files. "Node.js" and "Next.js" matched the path
-# pattern, were not files of the PR, and took the whole sentence with them.
-_TECH_NAME = re.compile(
-    r"^(?:node|next|nuxt|vue|react|express|chart|d3|three|ember|backbone|angular|"
-    r"socket|moment|day|p5|pixi|preact|solid|alpine|knockout|meteor|nest|gatsby|"
-    r"svelte|electron|immutable|underscore|lodash)\.js$",
-    re.I,
-)
+# Technology names spelt like files: "Node.js" matched the path pattern, was
+# not a file of the PR, and took the whole sentence with it.
+from app.ai.hallucination import TECH_NAME as _TECH_NAME  # noqa: E402
+
 _TEST_CLAIM = re.compile(
     r"\b(unit\s+tests?|tests?\s+(added|for|covering)|adds?\s+tests?|test\s+coverage|with\s+(full\s+)?tests)\b",
     re.I,

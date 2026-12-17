@@ -447,12 +447,26 @@ def _canon(value) -> str:
     return " ".join(str(value).lower().split()).strip(" .,:;")
 
 
+# A block of untrusted content, as wrap_user_content() delimits it. Its
+# delimiters cannot occur inside it (they are escaped on the way in).
+_UNTRUSTED_BLOCK = re.compile(r"<([A-Z][A-Z0-9_]{2,})>\n.*?\n</\1>", re.S)
+
+
 def prompt_examples(prompt: str) -> dict[str, set[str]]:
-    """{key: {example values}} for the JSON shape shown in `prompt`."""
+    """
+    {key: {example values}} for the JSON shape shown in `prompt`.
+
+    Read from the prompt's OWN text only, never from the delimited untrusted
+    blocks in it. The diff was scanned too, so a PR whose code holds
+    `{"severity": "critical"}` — a rule table, a fixture, a test — had every
+    critical finding's severity removed as a "copied example": the review
+    published a SQL injection as minor and never raised the PR's risk.
+    """
+    template = _UNTRUSTED_BLOCK.sub("", prompt or "")
     out: dict[str, set[str]] = {}
-    for key, value in _EXAMPLE_STR.findall(prompt or ""):
+    for key, value in _EXAMPLE_STR.findall(template):
         out.setdefault(key, set()).add(_canon(value))
-    for key, items in _EXAMPLE_LIST.findall(prompt or ""):
+    for key, items in _EXAMPLE_LIST.findall(template):
         for item in re.findall(r'"([^"\n]{2,120})"', items):
             out.setdefault(key, set()).add(_canon(item))
     return out

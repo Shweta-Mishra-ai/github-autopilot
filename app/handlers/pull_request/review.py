@@ -230,6 +230,7 @@ def _rule_comments(filename: str, hits: list) -> list[dict]:
             "path": filename,
             "line": h.line,
             "side": "RIGHT",
+            "_code": h.code,
             "body": quiet_mentions(
                 f"**{h.severity.upper()}** — {h.issue}\n\nProposed fix: {h.fix}\n\n"
                 f"_Found by a {RULE_LABEL}, not the model._"
@@ -260,11 +261,27 @@ def _review_completeness(r: dict) -> float:
     return max((_field_completeness(t) for t in texts), default=0.0)
 
 
-def _finding_key(path: str, body: str) -> tuple[str, str]:
-    """A finding's identity across pushes: its file and its headline
-    ("**MAJOR** — the issue"), not its line, which moves as code is added."""
+def _finding_key(path: str, body: str, code: str = "") -> tuple[str, str, str]:
+    """
+    A finding's identity across pushes: its file, its headline ("**MAJOR** —
+    the issue") and the code of the line it is on — not the line NUMBER, which
+    moves as code is added above it.
+
+    Without the code, two occurrences of one defect were one finding: a rule's
+    headline is the same text everywhere ("`requests.get` is called without a
+    timeout"), so the same call added on another line in a later push was
+    skipped as already posted, and the report said it had been.
+    """
     first = (body or "").strip().split("\n", 1)[0].strip()
-    return path or "", first
+    return path or "", first, " ".join(str(code or "").split())
+
+
+def _commented_code(comment: dict) -> str:
+    """The code of the line a posted review comment is on: the last line of
+    its `diff_hunk`, without the diff marker."""
+    hunk = str(comment.get("diff_hunk") or "").rstrip("\n")
+    last = hunk.rsplit("\n", 1)[-1] if hunk else ""
+    return last[1:] if last[:1] in ("+", " ", "-") else last
 
 
 def _posted_findings(repo: str, pr_number, token: str, log) -> set:
@@ -286,7 +303,7 @@ def _posted_findings(repo: str, pr_number, token: str, log) -> set:
                 break
             for c in batch:
                 if (c.get("user") or {}).get("type") == "Bot":
-                    seen.add(_finding_key(c.get("path", ""), c.get("body", "")))
+                    seen.add(_finding_key(c.get("path", ""), c.get("body", ""), _commented_code(c)))
             if len(batch) < 100:
                 break
     except Exception as e:
@@ -318,7 +335,13 @@ def _post_inline_review(pr, repo, pr_number, token, config, inline_comments, log
     sticky report and posting it twice is the noise V7 set out to remove.
     """
     already = _posted_findings(repo, pr_number, token, log)
-    fresh = [c for c in inline_comments if _finding_key(c["path"], c["body"]) not in already]
+    fresh = [
+        c
+        for c in inline_comments
+        if _finding_key(c["path"], c["body"], c.get("_code", "")) not in already
+    ]
+    for c in inline_comments:
+        c.pop("_code", None)  # not part of the GitHub payload
     if len(fresh) < len(inline_comments):
         log.info(f"code_review.already_posted_skipped n={len(inline_comments) - len(fresh)}")
     for c in inline_comments:
@@ -533,12 +556,15 @@ def _review_code(pr, repo, pr_number, files, token, config, gate, context, log):
     for name in by_name:
         by_base.setdefault(name.rsplit("/", 1)[-1], []).append(name)
     for entry in batch.get("files") or []:
-        f = by_name.get(entry.get("file", "")) if isinstance(entry, dict) else None
+        # str(): a file given as a list or an object raised "unhashable type"
+        # here, and one malformed entry lost the review of every file.
+        name = str(entry.get("file") or "") if isinstance(entry, dict) else ""
+        f = by_name.get(name)
         if not f and isinstance(entry, dict):
             # Models often drop the directory ("orders.py" for
             # "app/orders.py"). An unambiguous basename is that file; the
             # entry — a critical finding included — was skipped as invented.
-            same = by_base.get(str(entry.get("file", "")).rsplit("/", 1)[-1], [])
+            same = by_base.get(name.rsplit("/", 1)[-1], [])
             f = by_name[same[0]] if len(same) == 1 else None
         if not f:
             # The model named a file that isn't in this PR. Don't render a
@@ -661,6 +687,7 @@ def _review_code(pr, repo, pr_number, files, token, config, gate, context, log):
                     "path": filename,
                     "line": anchor,
                     "side": "RIGHT",
+                    "_code": diff_lines[anchor][0] if anchor in diff_lines else "",
                     "body": quiet_mentions(
                         f"**{severity}** — {issue_text}{drift}\n\n{fix_md}".strip()
                     ),

@@ -103,9 +103,22 @@ def _summary_section(text: str) -> str:
 # was load-tested, benchmarked or that its tests pass, so a sentence making
 # one is the model's invention however plausible it reads.
 _UNPROVABLE = re.compile(
-    r"\b(load[- ]?test\w*|stress[- ]?test\w*|benchmark\w*|\d+\s*k?\s*rps|"
+    r"\b(\d+\s*k?\s*rps|"
     r"(all|the)\s+tests\s+pass\w*|tests?\s+(are\s+)?(all\s+)?passing|"
     r"verified\s+in\s+(production|staging)|tested\s+(manually|locally|in\s+staging))\b",
+    re.I,
+)
+# Benchmarks and load tests are work a diff CAN show — as files. The words
+# were unprovable outright, so "Adds a benchmark for the parser in
+# benchmarks/bench_parse.py" was dropped from a PR that adds exactly that.
+_PERF_CLAIM = re.compile(r"\b(load[- ]?test\w*|stress[- ]?test\w*|benchmark\w*)\b", re.I)
+_PERF_FILE = re.compile(r"bench|load[_-]?test|stress|locust|perf", re.I)
+# Technology names spelt like files. "Node.js" and "Next.js" matched the path
+# pattern, were not files of the PR, and took the whole sentence with them.
+_TECH_NAME = re.compile(
+    r"^(?:node|next|nuxt|vue|react|express|chart|d3|three|ember|backbone|angular|"
+    r"socket|moment|day|p5|pixi|preact|solid|alpine|knockout|meteor|nest|gatsby|"
+    r"svelte|electron|immutable|underscore|lodash)\.js$",
     re.I,
 )
 _TEST_CLAIM = re.compile(
@@ -178,6 +191,7 @@ def grounded_sentences(text: str, files: list, seen: set[str] | None = None) -> 
     diff_text = "\n".join(str(f.get("patch") or "") for f in files if isinstance(f, dict))
     has_tests = any(_is_test_file(n) for n in names)
     has_migration = any("migration" in n.lower() or n.lower().endswith(".sql") for n in names)
+    has_perf = any(_PERF_FILE.search(n) for n in names)
 
     def known(token: str) -> bool:
         return any(n == token or n.endswith("/" + token.lstrip("./")) for n in names)
@@ -186,7 +200,7 @@ def grounded_sentences(text: str, files: list, seen: set[str] | None = None) -> 
         return seen is None or any(n == token or n.endswith("/" + token.lstrip("./")) for n in seen)
 
     def grounded(sentence: str) -> bool:
-        paths = _PATH_TOKEN.findall(sentence)
+        paths = [t for t in _PATH_TOKEN.findall(sentence) if known(t) or not _TECH_NAME.match(t)]
         if not all(known(t) for t in paths):
             return False
         # A file in the PR whose diff the model was NOT shown: it cannot know
@@ -200,6 +214,8 @@ def grounded_sentences(text: str, files: list, seen: set[str] | None = None) -> 
         if not all(i in diff_text or known(i) for i in idents):
             return False
         if _UNPROVABLE.search(sentence):
+            return False
+        if _PERF_CLAIM.search(sentence) and not has_perf:
             return False
         if _TEST_CLAIM.search(sentence) and not has_tests:
             return False
@@ -426,7 +442,9 @@ Return JSON:
     focus_items = "\n".join(f"- {f}" for f in (r.get("review_focus") or [])[:3] if str(f).strip())
     confidence_note = result.get("confidence_note", "")
     reason = str(r.get("risk_reason") or "").strip()
-    suggested = str(r.get("suggested_title") or "").strip()
+    # One line: the model's title went into the PR title and a ``` fence as
+    # it came, newlines and backticks included.
+    suggested = " ".join(str(r.get("suggested_title") or "").split())[:200].replace("`", "'")
 
     # Only what the model actually answered. Empty headings and a "Reason:"
     # with nothing after it were rendered when a field was missing — and a
@@ -462,8 +480,8 @@ Return JSON:
     if apply_metadata and result["auto_apply"]:
         payload: dict = {}
 
-        if r.get("suggested_title") and check_pr_title_update(pr, config).passed:
-            payload["title"] = r["suggested_title"]
+        if suggested and check_pr_title_update(pr, config).passed:
+            payload["title"] = suggested
 
         description = grounded_description(r.get("description", ""), files)
         if description and check_pr_description_update(pr, config).passed:
@@ -511,7 +529,7 @@ Return JSON:
         # the recorded risk auto-merge checks.
         if r.get("risk_measured", True) or floor != "low":
             record_pr_risk(
-                repo, pr_number, pr.get("head", {}).get("sha", ""), r.get("risk_level", "")
+                repo, pr_number, (pr.get("head") or {}).get("sha", ""), r.get("risk_level", "")
             )
     except Exception as e:
         log.debug(f"record_pr_risk skipped: {e}")

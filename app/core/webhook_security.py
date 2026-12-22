@@ -394,6 +394,16 @@ _rl_in_fallback = False
 _last_sweep = 0.0
 _SWEEP_INTERVAL = 60.0
 
+# Hard cap on addresses tracked at once. The sweep only drops addresses idle
+# for a full window, so within one window nothing bounded the dict: this path
+# runs BEFORE the signature check, and while Redis is down every distinct
+# source address -- or every forged X-Forwarded-For value, if the proxy hop
+# count is wrong -- added an entry. At the cap the least recently seen address
+# is evicted rather than the new one refused: refusing would let whoever
+# filled the table turn away GitHub's own deliveries, and evicting only resets
+# a window, which an attacker rotating addresses gets for free anyway.
+_IP_MAX_TRACKED = 10_000
+
 
 def check_ip_rate_limit(ip: str) -> bool:
     """
@@ -433,10 +443,14 @@ def check_ip_rate_limit(ip: str) -> bool:
         if ok:
             window.append(now)
 
+        # Popped and re-inserted, not reassigned: reassigning keeps a key's
+        # place, and the dict's order is what makes the oldest entry the least
+        # recently seen one, so eviction below is O(1).
+        _ip_counts.pop(ip, None)
         if window:
+            while len(_ip_counts) >= _IP_MAX_TRACKED:
+                _ip_counts.pop(next(iter(_ip_counts)))
             _ip_counts[ip] = window
-        else:
-            _ip_counts.pop(ip, None)
 
         if not ok:
             log.warning(f"webhook_security.rate_limit_memory ip={ip} count={len(window)}")

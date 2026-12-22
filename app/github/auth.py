@@ -26,6 +26,17 @@ APP_ID = os.environ.get("GITHUB_APP_ID", "")
 PRIVATE_KEY = os.environ.get("GITHUB_PRIVATE_KEY", "").replace("\\n", "\n")
 
 _token_cache: dict = {}
+# A token is handed out only while more than this many seconds of it are left.
+_TOKEN_MIN_LEFT = 300
+# Bounded. A token was kept after it could no longer be handed out, and nothing
+# freed it: the process held one entry and one fetch lock for every
+# installation it had ever served, for as long as it ran. Tokens that can no
+# longer be used, and the fetch locks of installations with no token held, are
+# now dropped every _TOKEN_PRUNE_INTERVAL; and at most _TOKEN_CACHE_MAX
+# installations are held, the token fetched longest ago going first.
+_TOKEN_CACHE_MAX = 2000
+_TOKEN_PRUNE_INTERVAL = 300.0
+_last_token_prune = 0.0
 
 # Two levels, deliberately.
 #
@@ -48,18 +59,43 @@ def _fetch_lock_for(installation_id: int) -> threading.Lock:
     with _cache_lock:
         lock = _fetch_locks.get(installation_id)
         if lock is None:
+            # Before the new lock goes in, so this pass cannot drop it.
+            _prune_tokens(time.time())
             lock = threading.Lock()
             _fetch_locks[installation_id] = lock
         return lock
 
 
-def _cached_token(installation_id: int) -> str:
-    """A token with more than 5 minutes left, or "". Holds the lock briefly."""
+def _prune_tokens(now: float) -> None:
+    """
+    Free what can no longer be used. Caller holds _cache_lock.
+
+    Runs every _TOKEN_PRUNE_INTERVAL, or at once when either dict is over the
+    ceiling. A fetch lock is kept while a thread holds it, and while its
+    installation has a token held. One dropped between a thread getting it and
+    acquiring it costs, at most, a second request for the same token.
+    """
+    global _last_token_prune
+    over = len(_token_cache) > _TOKEN_CACHE_MAX or len(_fetch_locks) > _TOKEN_CACHE_MAX
+    if not over and now - _last_token_prune < _TOKEN_PRUNE_INTERVAL:
+        return
+    _last_token_prune = now
+    for k in [k for k, e in _token_cache.items() if e["expires"] <= now + _TOKEN_MIN_LEFT]:
+        del _token_cache[k]
+    while len(_token_cache) > _TOKEN_CACHE_MAX:
+        del _token_cache[next(iter(_token_cache))]
+    for k in [k for k, lk in _fetch_locks.items() if k not in _token_cache and not lk.locked()]:
+        del _fetch_locks[k]
+
+
+def _usable_entry(installation_id: int) -> dict | None:
+    """The cached entry while its token has more than _TOKEN_MIN_LEFT seconds
+    left, else None. Holds the lock briefly."""
     with _cache_lock:
         cached = _token_cache.get(installation_id)
-    if cached and cached["expires"] > time.time() + 300:
-        return cached["token"]
-    return ""
+    if cached and cached["expires"] > time.time() + _TOKEN_MIN_LEFT:
+        return cached
+    return None
 
 
 def get_jwt() -> str:
@@ -74,26 +110,32 @@ def get_jwt() -> str:
     return token if isinstance(token, str) else token.decode("utf-8")
 
 
-def get_installation_token(installation_id: int) -> str:
+def _installation_entry(installation_id: int) -> dict:
     """
-    Returns a valid installation access token, cached for 50 of its 60 minutes.
+    The cache entry of a token with more than _TOKEN_MIN_LEFT seconds left,
+    fetched if need be: {"token", "expires", "permissions"}.
+
+    Callers read what they need from the entry returned, never by looking the
+    installation up again: the lock is released in between, and a prune (the
+    ceiling, or expiry) may drop the entry first. An entry is never changed
+    once stored, so holding it is safe.
 
     Thread-safe, and only ever serialises threads that want the *same*
     installation: a cache hit never waits, and a cold fetch for one
     installation does not block another. See the lock notes above.
     """
-    token = _cached_token(installation_id)
-    if token:
-        return token
+    entry = _usable_entry(installation_id)
+    if entry:
+        return entry
 
     # Only threads wanting THIS installation queue here.
     with _fetch_lock_for(installation_id):
         # Re-check: while waiting for this lock, the thread ahead of us very
         # likely populated the cache. Without this the queue behind a cold
         # start makes one redundant token request per waiting thread.
-        token = _cached_token(installation_id)
-        if token:
-            return token
+        entry = _usable_entry(installation_id)
+        if entry:
+            return entry
 
         app_jwt = get_jwt()
         r = requests.post(
@@ -106,10 +148,9 @@ def get_installation_token(installation_id: int) -> str:
         )
         r.raise_for_status()
         data = r.json()
-        token = data["token"]
 
         entry = {
-            "token": token,
+            "token": data["token"],
             "expires": time.time() + 3000,  # 50 of the token's 60 minutes
             # GitHub reports what the installation was actually GRANTED, and
             # this response was throwing it away. It is the only authoritative
@@ -119,9 +160,23 @@ def get_installation_token(installation_id: int) -> str:
             "permissions": data.get("permissions") or {},
         }
         with _cache_lock:
+            # Re-inserted, not updated in place: the dict's order is then the
+            # order tokens were fetched in, and its first entry is the one the
+            # cap drops.
+            _token_cache.pop(installation_id, None)
             _token_cache[installation_id] = entry
+            _prune_tokens(time.time())
         log.info(f"auth.token_fetched installation_id={installation_id}")
-        return token
+        return entry
+
+
+def get_installation_token(installation_id: int) -> str:
+    """
+    Returns a valid installation access token, cached for 50 of its 60 minutes.
+
+    Thread-safe; see _installation_entry and the lock notes above.
+    """
+    return _installation_entry(installation_id)["token"]
 
 
 def get_installation_permissions(installation_id: int) -> dict:
@@ -131,14 +186,17 @@ def get_installation_permissions(installation_id: int) -> dict:
     Populated by the token exchange, so it costs nothing extra on a warm cache
     and one ordinary token fetch on a cold one. Returns {} if the exchange
     fails — callers treat that as "unknown", never as "nothing granted".
+
+    Read from the entry the token came from. This used to get the token,
+    release the lock, and look the installation up a second time; a prune in
+    between dropped the entry, and it returned {} for an installation whose
+    permissions it had just been sent.
     """
     try:
-        get_installation_token(installation_id)
+        entry = _installation_entry(installation_id)
     except Exception as e:
         log.warning(f"auth.permissions_unavailable installation_id={installation_id}: {e}")
         return {}
-    with _cache_lock:
-        entry = _token_cache.get(installation_id) or {}
     return dict(entry.get("permissions") or {})
 
 

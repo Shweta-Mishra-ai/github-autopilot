@@ -12,7 +12,6 @@ All external I/O mocked. No network calls.
 """
 import sys
 import os
-import re
 import base64
 from unittest.mock import patch, MagicMock
 

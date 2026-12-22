@@ -201,7 +201,9 @@ def _edge_paths(edges: list[dict], placed: dict[str, dict]) -> list[str]:
         mx, my = (a["x"] + b["x"]) / 2, (a["y"] + b["y"]) / 2
         ctrl_x = CX + (mx - CX) * BUNDLE
         ctrl_y = CY + (my - CY) * BUNDLE
-        runtime = e.get("kind") == "runtime"
+        # Imports inside a function, and imports under `if TYPE_CHECKING:`
+        # (which never run), are both weaker than a top-level import.
+        runtime = e.get("kind") in ("runtime", "typing")
         colour = _color(a["node"].get("layer", "other"))
         dash = ' stroke-dasharray="2 3"' if runtime else ""
         out.append(

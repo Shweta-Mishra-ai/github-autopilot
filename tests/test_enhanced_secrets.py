@@ -383,3 +383,104 @@ class TestFinalHyphenIsDetected:
             for line in (f"cfg_value = {key} # set", f"client = Client({key})",
                          f"keys = [{key}, other]", f"url = '/v1?k={key}&page=2'"):
                 assert rule in _rules_fired(line), (rule, line)
+
+
+class TestTypedRunsAreNotKeyMaterial:
+    """A run typed along 0-9a-z uses each character once, so its entropy ratio
+    is perfect; it is still a placeholder, not a credential."""
+
+    @staticmethod
+    def _names(line: str, path: str = "app/config.py") -> list[str]:
+        from app.security.enhanced_secrets import scan_diff
+
+        return [f.pattern_name for f in scan_diff(f"@@ -0,0 +1,1 @@\n+{line}\n", path)]
+
+    def test_test_prefixed_value_with_a_run_is_a_placeholder(self):
+        run = "".join("1234567890") + "abcdef"
+        assert self._names(f'TEST_TOKEN = "test-token-{run}"') == []
+
+    def test_hex_run_is_not_a_cloudflare_key(self):
+        run = ("0123456789abcdef" * 3)[:37]
+        assert self._names(f'commit = "{run}"') == []
+
+    def test_alphabet_constant_is_not_an_unclassified_secret(self):
+        import string
+
+        assert self._names(f'SEQ = "{string.digits + string.ascii_lowercase}"') == []
+
+    def test_random_values_of_the_same_shape_are_still_reported(self):
+        import random
+
+        rng = random.Random(11)
+        for _ in range(300):
+            value = "".join(rng.choice("0123456789abcdef") for _ in range(64))
+            assert self._names(f'API_TOKEN = "{value}"') == ["Hex Token"], value
+
+    def test_random_strings_are_never_read_as_runs(self):
+        import random
+        import string
+
+        from app.security.enhanced_secrets import _is_typed_sequence
+
+        rng = random.Random(5)
+        for alphabet in (
+            "0123456789abcdef",
+            string.ascii_lowercase + string.digits,
+            string.ascii_letters + string.digits + "+/",
+        ):
+            for i in range(60_000):
+                value = "".join(rng.choice(alphabet) for _ in range(12 + i % 53))
+                assert not _is_typed_sequence(value), value
+
+    def test_digits_alone_are_never_judged(self):
+        from app.security.enhanced_secrets import _is_typed_sequence
+
+        assert not _is_typed_sequence("12345678901234567890")
+
+
+class TestTranslationCatalogs:
+    def _names(self, line: str, path: str) -> list[str]:
+        from app.security.enhanced_secrets import scan_diff
+
+        return [f.pattern_name for f in scan_diff(f"@@ -0,0 +1,1 @@\n+{line}\n", path)]
+
+    def test_a_password_label_is_not_a_password(self):
+        line = '"password": "Mot de passe oublié ?",'
+        assert self._names(line, "web/locales/fr.json") == []
+        assert self._names('msgstr "password: Passwort vergessen?"', "po/de.po") == []
+
+    def test_a_vendor_token_in_a_catalog_is_still_found(self):
+        import random
+        import string
+
+        rng = random.Random(3)
+        token = (
+            "ghp"
+            + "_"
+            + "".join(rng.choice(string.ascii_letters + string.digits) for _ in range(36))
+        )
+        assert self._names(f'"x": "{token}"', "web/locales/en.json") == ["GitHub PAT (classic)"]
+
+
+class TestOneFindingPerCredential:
+    @staticmethod
+    def _jwt() -> str:
+        import base64
+        import json
+
+        def part(obj):
+            return base64.urlsafe_b64encode(json.dumps(obj).encode()).decode().rstrip("=")
+
+        return f"{part({'alg': 'HS256'})}.{part({'sub': 'u1', 'n': 4})}.Qw7rTz2LkP9xVb4NmY8sHd"
+
+    def test_a_jwt_after_a_token_keyword_is_reported_once(self):
+        from app.security.enhanced_secrets import scan_diff
+
+        found = scan_diff(f'@@ -0,0 +1,1 @@\n+token: "{self._jwt()}"\n', "app/config.py")
+        assert [f.pattern_name for f in found] == ["JWT Token"]
+
+    def test_masking_still_sees_every_match(self):
+        from app.security.enhanced_secrets import secret_matches
+
+        hits = secret_matches(f'@@ -0,0 +1,1 @@\n+token: "{self._jwt()}"\n', "app/config.py")
+        assert sorted(h.name for h in hits) == ["Generic Token", "JWT Token"]

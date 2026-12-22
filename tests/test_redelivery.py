@@ -6,7 +6,6 @@ full queue answers 503 — those events were lost. app/github/redelivery.py asks
 GitHub to redeliver them.
 """
 
-import time
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 

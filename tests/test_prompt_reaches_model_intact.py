@@ -10,6 +10,7 @@ and left a <DIFF> block open — while 2,807 tests passed. These tests patch the
 provider instead, so the router's own sanitising and fitting run for real.
 """
 
+import contextlib
 from unittest.mock import MagicMock, patch
 
 from app.ai import router as router_mod
@@ -42,13 +43,11 @@ def _captured_review_prompt(files, max_files=4):
 
     with patch.object(router_mod.router, "_select_provider") as sel:
         sel.return_value.ask.side_effect = provider_ask
-        try:
+        with contextlib.suppress(RuntimeError):
             review._review_code(
                 {"head": {"sha": "s"}}, "o/r", 1, files, "t", _cfg(max_files),
                 ConfidenceGate(None), "", MagicMock(),
             )
-        except RuntimeError:
-            pass
     return seen["user"]
 
 

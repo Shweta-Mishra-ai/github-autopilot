@@ -8,10 +8,11 @@ the model produced nothing usable. Never posts.
 
 from __future__ import annotations
 
+import keyword
 import re
 
 from .errors import SectionUnavailable
-from app.core.sanitizer import one_line, wrap_user_content
+from app.core.sanitizer import one_line, shown_names, wrap_user_content
 from app.ai.router import router
 from app.ai.validator import is_unusable
 
@@ -41,12 +42,22 @@ _DEFINED = re.compile(
     r"|^\+([A-Za-z_]\w*)\s*(?::[^=\n]*)?=(?!=)"
     r"|^\+\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s*(\w+)"
     r"|^\+(?:export\s+)?(?:const|let|var)\s+(\w+)\s*(?::[^=\n]*)?="
-    r"|^\+\s+(?:(?:public|private|protected|static|async|readonly)\s+)*(\w+)\s*\([^)\n]*\)\s*(?::\s*[^{\n]+)?\{",
+    # A method's parameter list holds no parentheses of its own. Allowing
+    # them read every call handed a callback — `setTimeout(function () {`,
+    # `describe('x', function () {` — as the definition of a method named
+    # after the function being CALLED, which then counted against the
+    # "referenced by this PR's tests" headline as a changed symbol.
+    r"|^\+\s+(?:(?:public|private|protected|static|async|readonly)\s+)*(\w+)\s*\([^()\n]*\)\s*(?::\s*[^{\n]+)?\{",
     re.M,
 )
-# Words the method form above would otherwise read as method names.
+# Words the forms above would otherwise read as symbol names: the method form
+# on `if (x) {`, the assignment form on a column-0 `else: total = 1`.
 _NOT_SYMBOLS = frozenset(
-    {"if", "for", "while", "switch", "catch", "function", "return", "constructor"}
+    set(keyword.kwlist)
+    | set(
+        "if for while switch catch function return constructor do else try finally new"
+        " typeof delete void await yield super this throw case default var let const".split()
+    )
 )
 
 
@@ -214,6 +225,28 @@ def _optional_params(patch: str, function: str) -> list[str]:
     return chosen if chosen is not None else [p for ps in found.values() for p in ps]
 
 
+def _quotes_added_code(quoted: str, added: list[str]) -> bool:
+    """
+    Whether `quoted` is code this PR added: part of one added line, or made
+    up of whole added lines (a model joining two of them, or adding a
+    comment).
+
+    This was `quoted in line or line in quoted` for any added line of four
+    characters or more, so a bare `raise` the PR added "contained" the
+    unchanged `raise LookupError(key)` below it, and that untouched line was
+    published as an untested change with a proof attached.
+    """
+    if any(quoted in line for line in added if len(line) >= 4):
+        return True
+    rest = quoted
+    for line in sorted((a for a in added if a and a in quoted), key=len, reverse=True):
+        rest = rest.replace(line, " ")
+    if rest == quoted:
+        return False
+    # What is left over may be a comment or punctuation, never code.
+    return not re.search(r"\w", re.sub(r"(?:#|//).*", "", rest))
+
+
 def _proof_of_gap(gap: dict, source_patch: str, tests_text: str) -> str:
     """
     The checkable reason a gap in a function the PR's tests already call is
@@ -234,8 +267,7 @@ def _proof_of_gap(gap: dict, source_patch: str, tests_text: str) -> str:
     quoted = _norm(str(gap.get("untested_line") or "").lstrip("+").strip())
     if len(quoted) < 4:
         return ""
-    added = [line for line in _added_lines(source_patch) if len(line) >= 4]
-    if not any(quoted in line or line in quoted for line in added):
+    if not _quotes_added_code(quoted, _added_lines(source_patch)):
         return ""  # not a line this PR added
 
     if re.match(r"(?:raise|throw)\b", quoted) and not _ASSERTS_FAILURE.search(tests_text):
@@ -254,8 +286,21 @@ def _proof_of_gap(gap: dict, source_patch: str, tests_text: str) -> str:
 _REPO_TEST_FILES_READ = 3
 
 
+# A name this plain (`get`, `load`, `run`) is a word half the test suite
+# uses for something else: `requests.get` "tested" a new `cache.get`.
+_PLAIN_NAME = re.compile(r"[a-z]{1,7}")
+
+
+def _module_stem(path: str) -> str:
+    """`app/cache.py` -> `cache`; `src/Cache.test.ts` -> `Cache`. A package's
+    own file is named by its directory: `app/cache/__init__.py` -> `cache`."""
+    parts = path.rsplit("/", 2)
+    stem = parts[-1].split(".", 1)[0]
+    return parts[-2] if stem in ("__init__", "index", "mod") and len(parts) > 1 else stem
+
+
 def _in_repository_tests(
-    repo: str, token: str, symbol: str, files: dict | None = None
+    repo: str, token: str, symbol: str, files: dict | None = None, source_path: str = ""
 ) -> bool | None:
     """
     Whether a test file already in the repository mentions `symbol` by name:
@@ -268,6 +313,10 @@ def _in_repository_tests(
     candidate files on the default branch; each candidate is read and matched
     as a whole word, because the search tokenises `_extract_json` into
     `extract` and `json` and would otherwise count any file with both words.
+
+    A plain name (`get`, `load`) must also come with its module: a test file
+    whose path or text names the module stem as a word. Matched as a word
+    alone, any test calling `requests.get` dropped a gap on a new `cache.get`.
     """
     try:
         import base64
@@ -284,6 +333,8 @@ def _in_repository_tests(
             if isinstance(i, dict) and _is_test_file(str(i.get("path") or ""))
         ]
         word = re.compile(rf"\b{re.escape(symbol)}\b")
+        stem = _module_stem(source_path) if _PLAIN_NAME.fullmatch(symbol) else ""
+        module = re.compile(rf"(?<![A-Za-z0-9]){re.escape(stem)}(?![A-Za-z0-9])") if stem else None
         files = {} if files is None else files  # path -> text, shared across one event
         for path in paths[:_REPO_TEST_FILES_READ]:
             if path not in files:
@@ -291,7 +342,9 @@ def _in_repository_tests(
                 files[path] = base64.b64decode((data or {}).get("content") or "").decode(
                     "utf-8", "replace"
                 )
-            if word.search(files[path]):
+            if word.search(files[path]) and (
+                module is None or module.search(path) or module.search(files[path])
+            ):
                 return True
         if found.get("incomplete_results") or len(paths) > _REPO_TEST_FILES_READ:
             return None
@@ -300,13 +353,32 @@ def _in_repository_tests(
         return None
 
 
-def _changed_symbol_named(gap: dict, symbols) -> str:
-    """The changed symbol a gap's `function` field names, or ""."""
-    text = str(gap.get("function") or "")
+def _named_symbol(text: str, symbols) -> str:
+    """
+    The symbol of `symbols` that `text` names, the most specific one when it
+    names several, or "".
+
+    The first symbol in diff order that appeared anywhere in the text was
+    taken, so "Cart.apply_discount" was read as a gap in `Cart` — the class
+    comes first in the diff — and a test anywhere that mentions Cart dropped
+    the gap on the untested method. The dotted name a field starts with is
+    read from its last part first.
+    """
+    symbols = list(symbols)
+    head = re.match(r"\s*`?([A-Za-z_][\w.]*)", text or "")
+    if head:
+        for part in reversed(head.group(1).split(".")):
+            if part in symbols:
+                return part
     for symbol in symbols:
-        if re.search(rf"\b{re.escape(symbol)}\b", text):
+        if re.search(rf"\b{re.escape(symbol)}\b", text or ""):
             return symbol
     return ""
+
+
+def _changed_symbol_named(gap: dict, symbols) -> str:
+    """The changed symbol a gap's `function` field names, or ""."""
+    return _named_symbol(str(gap.get("function") or ""), symbols)
 
 
 def _touched_lines(patch: str) -> list[int]:
@@ -373,7 +445,11 @@ def _check_repository_tests(gaps, symbols, repo, token, log, functions_in=None) 
         if g.get("proof"):
             kept.append(g)
             continue
-        name = _changed_symbol_named(g, symbols)
+        # `symbols` may map each file to its own: a gap that puts a.py's
+        # function under b.py names no symbol of b.py, and the table would
+        # send the reviewer to the wrong file.
+        own = symbols.get(str(g.get("file", "")), []) if isinstance(symbols, dict) else symbols
+        name = _changed_symbol_named(g, own)
         if not name and functions_in is not None:
             # A method whose `def` sits above the hunk: the hunk header names
             # only the class, so the diff alone cannot tell which method the
@@ -382,9 +458,12 @@ def _check_repository_tests(gaps, symbols, repo, token, log, functions_in=None) 
         if not name:
             log.info(f"test_gaps.not_a_changed_symbol function={g.get('function')!r} -> dropped")
             continue
-        if name not in verdicts:
-            verdicts[name] = _in_repository_tests(repo, token, name, files)
-        tested = verdicts[name]
+        source = str(g.get("file", ""))
+        # Keyed with the module: a plain name's verdict depends on it.
+        key = (name, _module_stem(source) if _PLAIN_NAME.fullmatch(name) else "")
+        if key not in verdicts:
+            verdicts[key] = _in_repository_tests(repo, token, name, files, source)
+        tested = verdicts[key]
         if tested:
             log.info(f"test_gaps.tested_elsewhere function={name} -> dropped")
             continue
@@ -397,7 +476,7 @@ def _check_repository_tests(gaps, symbols, repo, token, log, functions_in=None) 
     return kept
 
 
-def _verify_against_tests(gaps, referenced, source_files, test_files, log) -> list:
+def _verify_against_tests(gaps, referenced, source_files, test_files, log, symbols=None) -> list:
     """
     Gaps worth publishing.
 
@@ -414,7 +493,7 @@ def _verify_against_tests(gaps, referenced, source_files, test_files, log) -> li
 
     kept = []
     for g in gaps:
-        name = _referenced_symbol(g, referenced)
+        name = _referenced_symbol(g, referenced, symbols)
         if not name:
             kept.append(g)  # nothing in this PR tests it: no evidence needed
             continue
@@ -426,7 +505,7 @@ def _verify_against_tests(gaps, referenced, source_files, test_files, log) -> li
     return kept
 
 
-def _referenced_symbol(gap: dict, referenced) -> str:
+def _referenced_symbol(gap: dict, referenced, symbols=None) -> str:
     """
     The tested symbol a gap is about, or "". Models write the function field
     as "apply_discount", "apply_discount()", "apply_discount (error branch)"
@@ -438,10 +517,12 @@ def _referenced_symbol(gap: dict, referenced) -> str:
     # too sent a gap on untested `process_order` — whose suggestion mentioned
     # a tested `Cart` — to the proof check under Cart's name, and dropped it.
     text = function or str(gap.get("suggested_test") or "")
-    for symbol in referenced:
-        if re.search(rf"\b{re.escape(symbol)}\b", text):
-            return symbol
-    return ""
+    # Which symbol the gap is ABOUT is decided among all the changed symbols,
+    # and only then whether the tests reference it: deciding among the
+    # referenced ones alone sent "Cart.apply_discount" (method untested,
+    # class tested) to the proof check under Cart's name, and dropped it.
+    named = _named_symbol(text, list(symbols) if symbols else list(referenced))
+    return named if named in referenced else ""
 
 
 def _excerpt(f: dict) -> str:
@@ -525,8 +606,11 @@ def _detect_test_gaps(pr, repo, pr_number, files, token, config, log) -> str:
     # says so — a happy path tested beside an untested error branch is
     # still a gap worth reporting.
     symbols: list[str] = []
+    symbols_by_file: dict[str, list[str]] = {}
     for f in source_files:
-        for name in changed_symbols(f.get("patch", "")):
+        own = changed_symbols(f.get("patch", ""))
+        symbols_by_file[f.get("filename", "")] = own
+        for name in own:
             if name not in symbols:
                 symbols.append(name)
     referenced = referenced_by_tests(symbols, [f.get("patch", "") for f in test_files])
@@ -602,11 +686,24 @@ Only report real gaps. If tests are adequate, set has_gaps to false.""",
     # dropped hallucinated filenames; this section rendered them, so the
     # table could send a reviewer looking for a function in a file the
     # change never touched.
-    changed = {f.get("filename", "") for f in files}
+    #
+    # Only the SOURCE files the model was asked about: a gap "in" a test
+    # file, a README or a file this PR deletes was let through because the
+    # file was in the PR, and rendered against that file.
+    changed = {f.get("filename", "") for f in source_files}
+    # Back to the real name first: the excerpts show names through one_line,
+    # and every lookup below is by the real one (see sanitizer.shown_names).
+    shown = shown_names(changed)
+    gaps = [
+        {**g, "file": shown[str(g.get("file", ""))]}
+        if str(g.get("file", "")) not in changed and str(g.get("file", "")) in shown
+        else g
+        for g in gaps
+    ]
     known = [g for g in gaps if str(g.get("file", "")) in changed]
     if len(known) != len(gaps):
         log.warning(f"test_gaps.unknown_file_skipped n={len(gaps) - len(known)}")
-    gaps = _verify_against_tests(known, referenced, source_files, test_files, log)
+    gaps = _verify_against_tests(known, referenced, source_files, test_files, log, symbols)
     head_sha = ((pr or {}).get("head") or {}).get("sha", "")
     patches = {f.get("filename", ""): f.get("patch", "") for f in source_files}
 
@@ -624,7 +721,7 @@ Only report real gaps. If tests are adequate, set has_gaps to false.""",
         source = sources[path]
         return _functions_at(source, _touched_lines(patches[path])) if source else []
 
-    gaps = _check_repository_tests(gaps[:5], symbols, repo, token, log, functions_in)
+    gaps = _check_repository_tests(gaps[:5], symbols_by_file, repo, token, log, functions_in)
     if not gaps:
         log.info("test_gaps.all_claims_refuted_by_tests", pr=pr_number)
         return ""
@@ -638,8 +735,15 @@ Only report real gaps. If tests are adequate, set has_gaps to false.""",
     # many of the changed symbols the changed tests mention by name.
     score_md = _reference_line(symbols, referenced)
 
+    # The function name here is the model's text, cut and kept to one line
+    # as in the table: it went out whole, so a multi-line value broke the
+    # list and an essay sat in a code span.
+    from app.ai.validator import clip
+
     proofs = "\n".join(
-        f"- `{g.get('function', '?')}`: {g['proof']}" for g in gaps[:5] if g.get("proof")
+        f"- `{clip(one_line(g.get('function', '?')), 80).replace('`', chr(39))}`: {g['proof']}"
+        for g in gaps[:5]
+        if g.get("proof")
     )
     why_md = f"\n**Why these are reported**\n{proofs}\n" if proofs else ""
 

@@ -2,6 +2,7 @@
 tests/test_mcp.py
 Tests for app/mcp/mcp_server.py (GitHub has this as mcp_server.py).
 """
+import importlib
 import sys
 from pathlib import Path
 from unittest.mock import patch, MagicMock
@@ -24,8 +25,6 @@ import requests  # noqa: E402,F401
 # modules (this list used to include flask unconditionally) poisoned
 # sys.modules for every later-collected test file and permanently skipped 21
 # real-Flask tests. Real module available → use it; missing → mock it.
-import importlib
-
 for _m in ['structlog','redis','groq','google','google.generativeai',
            'flask_limiter','flask_limiter.util','apscheduler',
            'apscheduler.schedulers','apscheduler.schedulers.background',
@@ -177,6 +176,26 @@ class TestAnalyzePR:
         prompt = ask.call_args.args[1]
         assert "q = 'SELECT ' + uid" in prompt, "the model must be shown the diff"
         assert "7.5" not in prompt and "B+" not in prompt
+        assert "rule-based check" not in result, "no rule fired, so none is claimed"
+
+    def test_rule_findings_are_reported_and_labelled(self):
+        """The model approved; a call that can hang forever is still reported,
+        and as a rule's finding, not the model's."""
+        mod = _import_mcp()
+        with patch('app.github.auth.get_installation_token', return_value="tok"), \
+             patch('app.github.client.gh_get', return_value={"title": "PR"}), \
+             patch('app.github.helpers.pr_files', return_value=[
+                    {"filename": "app/hook.py",
+                     "patch": "@@ -1,1 +1,2 @@\n import requests\n+r = requests.get(url)\n"}]), \
+             patch('app.ai.router.router.ask', return_value=({
+                    "summary": "Good PR", "security_issues": [], "test_gaps": [],
+                    "improvements": [], "recommendation": "approve",
+                }, MagicMock())):
+                    result = mod._handle_analyze_pr({
+                        "repo": "o/r", "pr_number": 1, "installation_id": 123
+                    })
+        assert "Found by rule-based checks (not the model)" in result
+        assert "MAJOR `app/hook.py:2`" in result and "without a timeout" in result
 
 
 class TestFixIssue:

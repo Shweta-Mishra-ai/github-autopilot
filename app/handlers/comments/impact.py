@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 
-from app.core.sanitizer import one_line, wrap_user_content
+from app.core.sanitizer import one_line, shown_names, wrap_user_content
 from app.github.helpers import fmt_error
 
 from ._client import gh_get
@@ -65,7 +65,7 @@ Return JSON:
             return degraded_comment(r, "impact analysis")
 
         from app.ai.validator import as_text, flag, verdict
-        from app.handlers.pull_request.risk import _HIGH_PATH
+        from app.handlers.pull_request.risk import _is_high
 
         # Only what the model actually answered is shown as its estimate; a
         # missing or malformed field reads "not given", never a default. A
@@ -94,7 +94,9 @@ Return JSON:
             )
         priority = verdict(r, "review_priority", {"low", "medium", "high"})
         rank = {"low": 0, "medium": 1, "high": 2}
-        if _HIGH_PATH.search(" ".join(f.get("filename", "") for f in files)) and priority != "high":
+        # Each name on its own: searching them joined by spaces let a `$`
+        # anchor apply only to the last one.
+        if any(_is_high(str(f.get("filename", ""))) for f in files) and priority != "high":
             priority = "high (sensitive paths)"
         elif bc_risk and rank[bc_risk] > rank.get(priority or "", -1):
             # "Breaking change risk: High" beside "Review priority: low" was
@@ -114,6 +116,9 @@ Return JSON:
                 x for x in split_sentences(notes) if not re.search(r"\bmigrat", x, re.I)
             )
         known = set((tree or {}).get("files") or []) | {f.get("filename", "") for f in files}
+        # The prompt showed names through one_line; a name echoed as shown is
+        # not "absent" (see sanitizer.shown_names).
+        known |= set(shown_names(known))
         named = sorted(set(_FILE_REF.findall(f"{summary}\n{notes}")))
         absent = (
             [n for n in named if n not in known and not any(k.endswith("/" + n) for k in known)]

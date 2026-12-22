@@ -12,12 +12,13 @@ from __future__ import annotations
 from .errors import SectionUnavailable
 from app.ai.router import MAX_USER_CHARS, prompt_budget, router
 from app.ai.validator import is_unusable, validate_code_review
-from app.core.sanitizer import one_line, quiet_mentions, wrap_user_content
+from app.core.sanitizer import one_line, quiet_mentions, shown_names, wrap_user_content
 from app.github.client import gh_get, gh_post
 
 from .classify import _is_generated, _review_sort_key
 from .context import fetch_file, surrounding_code
 from .grounding import CONTEXT, GROUNDED, MISQUOTED, REMOVED, ground_finding
+from .rule_checks import RULE_LABEL, already_reported, check_patch
 
 # Per-file caps. Named rather than inline so the review budget is visible in one
 # place instead of buried in three slices.
@@ -62,6 +63,29 @@ _REVIEW_HEAD = (
     "Some files also show SURROUNDING CODE: unchanged lines around the change, "
     "for reference. Report issues only in the diff; use the surrounding code to "
     "check whether something is already handled before calling it missing.\n\n"
+)
+
+# Standing instructions, in the system prompt: they are the deployment's, not
+# the PR's, and the user prompt's 8,000 characters are the diffs' room — kept
+# in _REVIEW_HEAD, they pushed the fourth file of an ordinary four-file PR out
+# of the review. They cost ~120 tokens a call.
+_REVIEW_SYSTEM = (
+    "Senior code reviewer. Give precise, actionable feedback. JSON only.\n\n"
+    # Masking happens in this deployment, after the author wrote the code.
+    # Unexplained, `TOKEN = "[REDACTED]"` read as a placeholder (fine) or as
+    # broken syntax (it was called both), and the hardcoded credential it
+    # stands for went unreported.
+    '[REDACTED] marks a credential this deployment masked: `X = "[REDACTED]"` '
+    "is a credential hardcoded in the code, not a placeholder or a syntax error.\n\n"
+    # Severity was undefined, and clean changes drew MAJOR for a zero-length
+    # edge case and for callers the diff does not show (nightly evals,
+    # 2026-11). The bar is impact AND what the shown code makes certain.
+    "Severity: critical: an exploitable security flaw, data loss, or a crash "
+    "on ordinary input. major: wrong behaviour on realistic input, certain "
+    "from the shown code. minor: an edge case on unusual input (empty, zero, "
+    "negative), or a risk that depends on code not shown, such as a renamed "
+    "function's callers (say what to check). What the diff and surrounding "
+    "code cannot confirm is at most minor."
 )
 
 _REVIEW_TAIL = """
@@ -199,6 +223,27 @@ def _finding_counts(issues: list) -> str:
     return ", ".join(parts) if parts else "no issues found"
 
 
+def _rule_comments(filename: str, hits: list) -> list[dict]:
+    """Inline comments for rule findings, each saying it is a rule's, not the model's."""
+    return [
+        {
+            "path": filename,
+            "line": h.line,
+            "side": "RIGHT",
+            "_code": h.code,
+            "body": quiet_mentions(
+                f"**{h.severity.upper()}** — {h.issue}\n\nProposed fix: {h.fix}\n\n"
+                f"_Found by a {RULE_LABEL}, not the model._"
+            ),
+            "_fallback_md": quiet_mentions(
+                f"- **{h.severity.upper()}** `{filename}:{h.line}` ({RULE_LABEL}): "
+                f"{h.issue} {h.fix}"
+            ),
+        }
+        for h in hits
+    ]
+
+
 def _review_completeness(r: dict) -> float:
     """
     Did the model actually answer for this file? 0.0 to 1.0.
@@ -216,11 +261,27 @@ def _review_completeness(r: dict) -> float:
     return max((_field_completeness(t) for t in texts), default=0.0)
 
 
-def _finding_key(path: str, body: str) -> tuple[str, str]:
-    """A finding's identity across pushes: its file and its headline
-    ("**MAJOR** — the issue"), not its line, which moves as code is added."""
+def _finding_key(path: str, body: str, code: str = "") -> tuple[str, str, str]:
+    """
+    A finding's identity across pushes: its file, its headline ("**MAJOR** —
+    the issue") and the code of the line it is on — not the line NUMBER, which
+    moves as code is added above it.
+
+    Without the code, two occurrences of one defect were one finding: a rule's
+    headline is the same text everywhere ("`requests.get` is called without a
+    timeout"), so the same call added on another line in a later push was
+    skipped as already posted, and the report said it had been.
+    """
     first = (body or "").strip().split("\n", 1)[0].strip()
-    return path or "", first
+    return path or "", first, " ".join(str(code or "").split())
+
+
+def _commented_code(comment: dict) -> str:
+    """The code of the line a posted review comment is on: the last line of
+    its `diff_hunk`, without the diff marker."""
+    hunk = str(comment.get("diff_hunk") or "").rstrip("\n")
+    last = hunk.rsplit("\n", 1)[-1] if hunk else ""
+    return last[1:] if last[:1] in ("+", " ", "-") else last
 
 
 def _posted_findings(repo: str, pr_number, token: str, log) -> set:
@@ -242,7 +303,7 @@ def _posted_findings(repo: str, pr_number, token: str, log) -> set:
                 break
             for c in batch:
                 if (c.get("user") or {}).get("type") == "Bot":
-                    seen.add(_finding_key(c.get("path", ""), c.get("body", "")))
+                    seen.add(_finding_key(c.get("path", ""), c.get("body", ""), _commented_code(c)))
             if len(batch) < 100:
                 break
     except Exception as e:
@@ -274,7 +335,13 @@ def _post_inline_review(pr, repo, pr_number, token, config, inline_comments, log
     sticky report and posting it twice is the noise V7 set out to remove.
     """
     already = _posted_findings(repo, pr_number, token, log)
-    fresh = [c for c in inline_comments if _finding_key(c["path"], c["body"]) not in already]
+    fresh = [
+        c
+        for c in inline_comments
+        if _finding_key(c["path"], c["body"], c.get("_code", "")) not in already
+    ]
+    for c in inline_comments:
+        c.pop("_code", None)  # not part of the GitHub payload
     if len(fresh) < len(inline_comments):
         log.info(f"code_review.already_posted_skipped n={len(inline_comments) - len(fresh)}")
     for c in inline_comments:
@@ -372,6 +439,12 @@ def _review_code(pr, repo, pr_number, files, token, config, gate, context, log):
     reviews = []  # per-file markdown for the review body
     inline_comments = []  # line-anchored comments for the Reviews API
     head_sha = (pr.get("head") or {}).get("sha") or "HEAD"
+    # Deterministic findings on the files being reviewed. Merged into each
+    # file's review below; never put through the model's reliability gate,
+    # which judges the model's answer, not a rule's.
+    rule_hits = {
+        f["filename"]: check_patch(f["filename"], f.get("patch") or "") for f in reviewable
+    }
 
     # One call for the whole PR. Reviewing file-by-file meant a 4-file PR cost
     # four LLM calls here plus analysis, summary and gaps — about seven per
@@ -401,7 +474,7 @@ def _review_code(pr, repo, pr_number, files, token, config, gate, context, log):
     files_block = "\n\n".join(blocks)
 
     batch, _meta = router.ask(
-        "Senior code reviewer. Give precise, actionable feedback. JSON only.",
+        _REVIEW_SYSTEM,
         f"{_REVIEW_HEAD}{files_block}{context_part}{_REVIEW_TAIL}",
         task=task,
         max_tokens=REVIEW_MAX_TOKENS,
@@ -479,17 +552,25 @@ def _review_code(pr, repo, pr_number, files, token, config, gate, context, log):
     # the analysis alone, so a PR the review flagged for SQL injection stayed
     # "low" and /merge, restricted to low-risk PRs, would still merge it.
     severe = 0
+    # The model echoes names as the prompt showed them (one_line), which is
+    # not always the real name: see sanitizer.shown_names.
+    shown = shown_names(by_name)
     by_base: dict = {}
     for name in by_name:
-        by_base.setdefault(name.rsplit("/", 1)[-1], []).append(name)
+        by_base.setdefault(name.rsplit("/", 1)[-1], set()).add(name)
+    for seen_as, name in shown.items():
+        by_base.setdefault(seen_as.rsplit("/", 1)[-1], set()).add(name)
     for entry in batch.get("files") or []:
-        f = by_name.get(entry.get("file", "")) if isinstance(entry, dict) else None
+        # str(): a file given as a list or an object raised "unhashable type"
+        # here, and one malformed entry lost the review of every file.
+        name = str(entry.get("file") or "") if isinstance(entry, dict) else ""
+        f = by_name.get(name) or by_name.get(shown.get(name))
         if not f and isinstance(entry, dict):
             # Models often drop the directory ("orders.py" for
             # "app/orders.py"). An unambiguous basename is that file; the
             # entry — a critical finding included — was skipped as invented.
-            same = by_base.get(str(entry.get("file", "")).rsplit("/", 1)[-1], [])
-            f = by_name[same[0]] if len(same) == 1 else None
+            same = by_base.get(name.rsplit("/", 1)[-1], set())
+            f = by_name[next(iter(same))] if len(same) == 1 else None
         if not f:
             # The model named a file that isn't in this PR. Don't render a
             # review for something it invented.
@@ -542,11 +623,13 @@ def _review_code(pr, repo, pr_number, files, token, config, gate, context, log):
                 # did not change, UNQUOTED has no verified line. Reported in
                 # the body, never anchored to a line it may not be about.
                 issues.append({**i, "line": "", "_where": status})
+        # A rule finding the model also made on the same line is the model's.
+        rules = [h for h in rule_hits.get(filename, []) if not already_reported(h, issues)]
         severe += sum(
             1
             for i in issues
             if not i.get("_where") and str(i.get("severity", "")).lower() in ("critical", "major")
-        )
+        ) + sum(1 for h in rules if h.severity in ("critical", "major"))
         if withheld:
             log.info(f"code_review.findings_withheld file={filename} n={len(withheld)}")
         issues.sort(key=lambda i: _SEVERITY_RANK.get(str(i.get("severity", "minor")).lower(), 2))
@@ -609,6 +692,7 @@ def _review_code(pr, repo, pr_number, files, token, config, gate, context, log):
                     "path": filename,
                     "line": anchor,
                     "side": "RIGHT",
+                    "_code": diff_lines[anchor][0] if anchor in diff_lines else "",
                     "body": quiet_mentions(
                         f"**{severity}** — {issue_text}{drift}\n\n{fix_md}".strip()
                     ),
@@ -669,10 +753,15 @@ def _review_code(pr, repo, pr_number, files, token, config, gate, context, log):
             file_comments = []
 
         inline_comments.extend(file_comments)
+        inline_comments.extend(_rule_comments(filename, rules))
 
         if unanchored:
             issues_md = "\n".join(unanchored)
-        elif issues:
+            if rules:
+                issues_md += (
+                    f"\n\n_{len(rules)} {RULE_LABEL} finding(s) posted as inline comments._"
+                )
+        elif issues or rules:
             issues_md = "_All findings posted as inline comments._"
         elif withheld:
             # Not "✅ No issues found." above a list of withheld findings.
@@ -705,9 +794,10 @@ def _review_code(pr, repo, pr_number, files, token, config, gate, context, log):
         )
         # The heading must never say "no issues found" over a withheld finding:
         # "no issues found · 1 withheld" contradicted itself.
+        counted = issues + [{"severity": h.severity} for h in rules]
         heading = (
-            _finding_counts(issues)
-            if issues
+            _finding_counts(counted)
+            if counted
             else ("no verified issues" if withheld else "no issues found")
         )
         if withheld:
@@ -721,10 +811,27 @@ def _review_code(pr, repo, pr_number, files, token, config, gate, context, log):
     if unanswered:
         coverage_notes.append(
             f"_Sent for review but no usable answer came back for {_names(unanswered)}; "
-            "they are NOT reviewed._"
+            "the model did NOT review them._"
         )
 
-    if not reviews:
+    # Model sections only: whether the model's review happened decides
+    # whether this section failed (and is retried), and a rule's findings do
+    # not stand in for that.
+    model_sections = len(reviews)
+    for filename in unanswered:
+        hits = rule_hits.get(filename) or []
+        if not hits:
+            continue
+        inline_comments.extend(_rule_comments(filename, hits))
+        severe += sum(1 for h in hits if h.severity in ("critical", "major"))
+        reviews.append(
+            f"### `{filename}` — {_finding_counts([{'severity': h.severity} for h in hits])} "
+            f"({RULE_LABEL}s only)\n"
+            f"The model did not answer for this file; its {RULE_LABEL} findings are "
+            "posted as inline comments."
+        )
+
+    if not model_sections:
         # Nothing usable came back for any file — an answer naming no real
         # file, or one cut off so that only an inner object parsed. This
         # returned "", and the section vanished with no notice, reading the

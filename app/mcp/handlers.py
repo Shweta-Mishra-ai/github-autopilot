@@ -127,6 +127,20 @@ Return JSON:
             items = [as_text(i) for i in (result.get(key) or []) if as_text(i)]
             if items:
                 lines += [f"**{heading}:**"] + [f"- {i}" for i in items] + [""]
+
+        # Deterministic, and over every file's diff rather than the excerpt
+        # the model saw — labelled so they are not read as the model's view.
+        from app.handlers.pull_request.rule_checks import RULE_LABEL, check_patch
+
+        hits = [
+            (f.get("filename", "?"), h)
+            for f in files
+            for h in check_patch(f.get("filename", ""), f.get("patch") or "")
+        ]
+        if hits:
+            lines += [f"**Found by {RULE_LABEL}s (not the model):**"] + [
+                f"- {h.severity.upper()} `{name}:{h.line}`: {h.issue} {h.fix}" for name, h in hits
+            ]
         return "\n".join(lines).rstrip()
 
     except Exception as e:

@@ -1,6 +1,7 @@
 """Audit round 2: A21 (large backup restored nothing), A22 (first
 maintenance check an hour after boot)."""
 
+import contextlib
 import base64
 from unittest.mock import patch
 
@@ -52,10 +53,8 @@ def test_the_first_maintenance_check_is_soon_after_boot(monkeypatch):
     monkeypatch.setattr(maintenance.time, "sleep", fake_sleep)
     with patch("threading.Thread", FakeThread):
         maintenance.start_scheduler()
-    try:
+    with contextlib.suppress(SystemExit):
         started["target"]()
-    except SystemExit:
-        pass
     monkeypatch.setattr(maintenance, "_thread", None)
     assert sleeps == [maintenance.FIRST_TICK_SECONDS, maintenance.TICK_SECONDS]
     assert maintenance.FIRST_TICK_SECONDS < maintenance.TICK_SECONDS

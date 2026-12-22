@@ -18,19 +18,40 @@ import re
 
 _ORDER = {"low": 0, "medium": 1, "high": 2}
 
-# Paths whose change can grant access, run code in CI, or alter stored data.
-_HIGH_PATH = re.compile(
+# Paths whose change can run code in CI, ship in a container, or alter stored
+# data — whatever the file is.
+_HIGH_INFRA = re.compile(
     r"(^|/)\.github/(workflows|actions)/"
     r"|(^|/)(dockerfile|containerfile)[^/]*$"
     r"|(^|/)docker-compose[^/]*$"
     r"|(^|/)(migrations?|alembic|db/migrate)/"
     r"|\.sql$"
-    r"|(^|/)codeowners$"
-    r"|(^|[/_.-])(auth|authn|authz|authentication|authorization|security|crypto|"
+    r"|(^|/)codeowners$",
+    re.I,
+)
+# Names of code that grants access.
+_SENSITIVE_NAME = re.compile(
+    r"(^|[/_.-])(auth|authn|authz|authentication|authorization|security|crypto|"
     r"permissions?|secrets?|tokens?|passwords?|login|oauth|jwt|sessions?|acl|rbac|"
     r"webhook_security|sanitizer)([/_.-]|$)",
     re.I,
 )
+# Files that carry no behaviour: prose, images, stylesheets. A name like
+# `docs/authentication.md`, `login.css` or `icons/auth.svg` says what the file
+# is about, not that it can grant access, and each one recorded the PR "high"
+# and blocked auto-merge. The infrastructure rules above still apply to them.
+_INERT = re.compile(
+    r"\.(md|markdown|rst|txt|adoc|png|jpe?g|gif|svg|ico|webp|bmp|css|scss|sass|less)$",
+    re.I,
+)
+
+
+def _is_high(name: str) -> bool:
+    return bool(_HIGH_INFRA.search(name)) or (
+        bool(_SENSITIVE_NAME.search(name)) and not _INERT.search(name)
+    )
+
+
 # Dependency manifests and lockfiles: supply-chain changes.
 _MEDIUM_PATH = re.compile(
     r"(^|/)(requirements[^/]*\.txt|setup\.py|setup\.cfg|pyproject\.toml|pipfile(\.lock)?|"
@@ -69,7 +90,7 @@ def risk_floor(files: list) -> tuple[str, list[str]]:
         lines += int(f.get("additions") or 0) + int(f.get("deletions") or 0)
         if _is_test_file(name):
             continue  # a test of the auth code does not change the auth code
-        if _HIGH_PATH.search(name):
+        if _is_high(name):
             high.append(name)
         elif _MEDIUM_PATH.search(name):
             medium.append(f"dependency file `{name}`")

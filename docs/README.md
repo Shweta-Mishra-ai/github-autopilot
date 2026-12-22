@@ -19,6 +19,7 @@
 | Write or run tests | [Testing Guide →](testing/testing-guide.md) |
 | Upgrade from an earlier version | [Migrating →](MIGRATING.md) |
 | See what changed and why | [Changelog →](../CHANGELOG.md) |
+| Find a version, a release or a paper snapshot in git | [Repository History →](HISTORY.md) |
 
 ---
 

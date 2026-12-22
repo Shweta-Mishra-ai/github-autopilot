@@ -148,10 +148,15 @@ class TestTheCallIsBounded:
         provider = MagicMock()
         provider.call_raw.return_value = MagicMock(text="SUBSTANTIVE")
         with patch("app.ai.providers.ollama.OllamaProvider", return_value=provider):
-            G.is_substantive(huge)
+            substantive, _reason = G.is_substantive(huge)
 
-        user_prompt = provider.call_raw.call_args.kwargs["user"]
-        assert len(user_prompt) < 8000, f"prompt was {len(user_prompt)} chars"
+        # A change too large to show whole is not sent at all (and is reviewed):
+        # a verdict on part of it could skip the rest. Anything that IS sent
+        # stays small.
+        assert substantive
+        if provider.call_raw.called:
+            user_prompt = provider.call_raw.call_args.kwargs["user"]
+            assert len(user_prompt) < 8000, f"prompt was {len(user_prompt)} chars"
 
     def test_the_configured_timeout_reaches_the_request(self, configured, monkeypatch):
         """OllamaProvider gives review-sized calls at least 120 s; the gate

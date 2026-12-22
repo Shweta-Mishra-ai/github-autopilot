@@ -10,6 +10,7 @@ model and GitHub are stubbed.
 
 from __future__ import annotations
 
+import contextlib
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -249,11 +250,8 @@ def test_a_description_is_asked_for_only_when_it_can_be_written(action, body, as
          patch("app.handlers.pull_request.review._posted_findings", return_value=set()), \
          patch("app.handlers.pull_request.gaps._in_repository_tests", return_value=False), \
          patch.object(prh, "update_sticky_if_present", return_value={"id": 1}), \
-         patch.object(prh, "upsert_sticky", return_value={"id": 1}):
-        try:
-            prh.handle(payload)
-        except Exception:
-            pass
+         patch.object(prh, "upsert_sticky", return_value={"id": 1}), contextlib.suppress(Exception):
+        prh.handle(payload)
     analysis = next(p for p in prompts if "Analyze this Pull Request" in p)
     assert ('"description":' in analysis) is asked
 

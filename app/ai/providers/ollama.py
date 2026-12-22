@@ -25,11 +25,24 @@ import os
 import requests as http_requests
 
 import app.ai.circuit_breaker as cb
-from app.ai.providers.base import LLMProvider, LLMResponse, truncated_error, was_cut_off
+from app.ai.providers.base import (
+    LLMProvider,
+    LLMResponse,
+    client_error_detail,
+    truncated_error,
+    was_cut_off,
+)
 
 log = logging.getLogger(__name__)
 
-DEFAULT_MODEL = os.environ.get("OLLAMA_MODEL", "llama3.1:8b")
+DEFAULT_MODEL = "llama3.1:8b"
+OLLAMA_MODEL_ENV = "OLLAMA_MODEL"
+
+
+def ollama_model() -> str:
+    """Read per call, like the other providers: it was captured at import, so
+    changing OLLAMA_MODEL needed a restart the docs never mentioned."""
+    return os.environ.get(OLLAMA_MODEL_ENV, "").strip() or DEFAULT_MODEL
 
 
 def is_configured() -> bool:
@@ -39,12 +52,17 @@ def is_configured() -> bool:
 
 class OllamaProvider(LLMProvider):
     def __init__(self, model: str = "", min_timeout: int = 120):
-        self._model = model or DEFAULT_MODEL
+        self._pinned = model
         # Local inference on CPU can be slow, so review-sized calls get at
         # least this long. The triage gate passes 0: GATEKEEPER_TIMEOUT is
         # documented as how long the PR handler waits for it, and this floor
         # turned a configured 8 seconds into 120.
         self._min_timeout = min_timeout
+
+    @property
+    def _model(self) -> str:
+        # Per call: the router caches this provider for the process lifetime.
+        return self._pinned or ollama_model()
 
     @property
     def provider_key(self) -> str:
@@ -111,6 +129,23 @@ class OllamaProvider(LLMProvider):
                     provider="ollama",
                     model=self._model,
                     error=f"Server error {status}",
+                )
+
+            # A 4xx is configuration, not an outage: Ollama answers a model that
+            # was never pulled with 404 "model 'x' not found". That used to go
+            # through raise_for_status into the generic handler and charge the
+            # breaker, so three requests opened the circuit and the error read
+            # like a crashed server instead of "run `ollama pull`".
+            if 400 <= status < 500:
+                detail = client_error_detail(
+                    r, status, self._model, "OLLAMA_HOST", OLLAMA_MODEL_ENV
+                )
+                log.error(f"ollama.configuration_error status={status} model={self._model}")
+                return LLMResponse(
+                    text="",
+                    provider="ollama",
+                    model=self._model,
+                    error=detail,
                 )
 
             r.raise_for_status()

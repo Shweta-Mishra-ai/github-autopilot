@@ -91,6 +91,30 @@ def _summarise(files: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def _fully_shown(files: list[dict]) -> bool:
+    """
+    Whether _summarise() shows the WHOLE change: every file, every patch
+    complete.
+
+    It shows twelve files and 600 characters of each within 2,500 in all, and
+    a TRIVIAL verdict on that skipped the entire PR — four doc tweaks shown,
+    the logic change in the fifth file never seen. A verdict on part of a
+    change says nothing about the rest, so only a change small enough to be
+    shown whole may be skipped. A file with no patch (binary, or too large
+    for GitHub to diff) cannot be judged from its name either.
+    """
+    files = files or []
+    if len(files) > MAX_FILES_LISTED:
+        return False
+    budget = MAX_DIFF_CHARS
+    for f in files:
+        patch = f.get("patch") or ""
+        if not patch or len(patch) > min(600, budget):
+            return False
+        budget -= len(patch)
+    return True
+
+
 def is_substantive(files: list[dict], title: str = "") -> tuple[bool, str]:
     """
     Ask the local model whether this change deserves a cloud review.
@@ -103,6 +127,8 @@ def is_substantive(files: list[dict], title: str = "") -> tuple[bool, str]:
         return True, "gate inactive"
     if not files:
         return True, "no files to judge"
+    if not _fully_shown(files):
+        return True, "too large to triage whole"
 
     try:
         from app.ai.circuit_breaker import get_breaker

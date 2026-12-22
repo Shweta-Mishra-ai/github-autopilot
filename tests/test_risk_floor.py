@@ -144,3 +144,41 @@ class TestGroundedDescription:
 
     def test_nothing_grounded_writes_nothing(self):
         assert analysis.grounded_description("## Summary\nRewrites `everything()`.", self.FILES) == ""
+
+
+class TestNamesOfInertFiles:
+    """A name says what a file is about; only code can grant access."""
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "docs/authentication.md",
+            "docs/security/README.md",
+            "static/css/login.css",
+            "assets/icons/auth.svg",
+            "docs/oauth-flow.png",
+        ],
+    )
+    def test_docs_images_and_styles_with_auth_names_are_not_high(self, path):
+        assert risk_floor([_f(path)]) == ("low", [])
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "web/src/login.tsx",
+            "app/auth.py",
+            ".github/workflows/notes.md",  # infrastructure rules apply to any file
+            "db/migrations/0001_auth.sql",
+        ],
+    )
+    def test_code_and_infrastructure_stay_high(self, path):
+        assert risk_floor([_f(path)])[0] == "high"
+
+
+class TestImpactUsesTheSameRule:
+    def test_a_dockerfile_listed_first_is_still_sensitive(self):
+        from app.handlers.pull_request.risk import _is_high
+
+        names = ["Dockerfile", "app/utils/format.py"]
+        assert any(_is_high(n) for n in names)
+        assert not any(_is_high(n) for n in ["docs/login.md", "app/utils/format.py"])

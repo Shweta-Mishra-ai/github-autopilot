@@ -3,6 +3,7 @@ The review's evidence: findings checked against the diff, the code around the
 change shown to the model, and the prompt sized for the provider it reaches.
 """
 
+import contextlib
 import base64
 from unittest.mock import MagicMock, patch
 
@@ -157,15 +158,12 @@ def _capture(files, provider_key="groq_70b", contents=None):
 
     with (
         patch.object(router_mod.router, "_select_provider", side_effect=select),
-        patch.object(review, "gh_get", side_effect=gh),
+        patch.object(review, "gh_get", side_effect=gh),contextlib.suppress(RuntimeError)
     ):
-        try:
-            review._review_code(
-                {"head": {"sha": "s"}}, "o/r", 1, files, "t", _cfg(),
-                ConfidenceGate(None), "", MagicMock(),
-            )
-        except RuntimeError:
-            pass
+        review._review_code(
+            {"head": {"sha": "s"}}, "o/r", 1, files, "t", _cfg(),
+            ConfidenceGate(None), "", MagicMock(),
+        )
     return seen
 
 
@@ -257,14 +255,12 @@ class TestIgnorePreferencesReachTheReview:
         with (
             patch.object(router_mod.router, "_select_provider", return_value=provider),
             patch.object(review, "gh_get", side_effect=RuntimeError("no network")),
+            contextlib.suppress(RuntimeError),
         ):
-            try:
-                review._review_code(
-                    {"head": {"sha": "s"}}, repo, 1, files, "t", _cfg(),
-                    ConfidenceGate(None), "", MagicMock(),
-                )
-            except RuntimeError:
-                pass
+            review._review_code(
+                {"head": {"sha": "s"}}, repo, 1, files, "t", _cfg(),
+                ConfidenceGate(None), "", MagicMock(),
+            )
         return seen["user"]
 
     def test_a_stored_preference_is_in_the_review_prompt(self, monkeypatch):

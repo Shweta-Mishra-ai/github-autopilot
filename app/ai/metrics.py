@@ -16,17 +16,26 @@ log = logging.getLogger(__name__)
 
 
 def _model_labels() -> dict:
-    """The model each provider slot is configured to call."""
+    """The model each provider slot actually calls: the configured one, or the
+    substitute auto-heal put in its place. The configured id alone named a
+    model the deployment had stopped asking for."""
+    from app.ai.model_catalog import effective_model
     from app.ai.providers.gemini import gemini_model
     from app.ai.providers.openrouter import openrouter_model
     from app.ai.router import DEFAULT_FALLBACK_MODEL, DEFAULT_PRIMARY_MODEL
 
-    return {
-        "groq_70b": f"Groq · {os.environ.get('LLM_PRIMARY_MODEL', DEFAULT_PRIMARY_MODEL)}",
-        "groq_8b": f"Groq · {os.environ.get('LLM_FALLBACK_MODEL', DEFAULT_FALLBACK_MODEL)}",
-        "gemini": f"Gemini · {gemini_model()}",
-        "openrouter": f"OpenRouter · {openrouter_model()}",
+    configured = {
+        "groq_70b": ("Groq", os.environ.get("LLM_PRIMARY_MODEL", DEFAULT_PRIMARY_MODEL)),
+        "groq_8b": ("Groq", os.environ.get("LLM_FALLBACK_MODEL", DEFAULT_FALLBACK_MODEL)),
+        "gemini": ("Gemini", gemini_model()),
+        "openrouter": ("OpenRouter", openrouter_model()),
     }
+    labels = {}
+    for key, (name, model) in configured.items():
+        actual = effective_model(key, model)
+        suffix = f" (substituted for {model})" if actual != model else ""
+        labels[key] = f"{name} · {actual}{suffix}"
+    return labels
 
 
 def get_usage_today() -> dict:

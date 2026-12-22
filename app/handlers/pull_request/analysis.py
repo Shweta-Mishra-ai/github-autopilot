@@ -52,20 +52,43 @@ def diff_excerpt_coverage(files: list, budget: int) -> tuple[str, int, int]:
     first file that no longer fitted: at 16 files the analysis model was shown
     NO diff — "(no diff available)" — and still answered a risk level that
     gated auto-merge. Every file that does not fit is now named as not shown.
+
+    The files left out are the least important ones, not the most. The share
+    was an even split of what remained over the files still to come, so under
+    a tight budget the FIRST files in review order -- the most important --
+    were the ones that fell below the minimum, and the smallest diffs were
+    shown in their place: of 30 changed files, the 12 smallest were read and
+    the 18 largest were not. Which files fit is now decided first, most
+    important first; the budget is then shared among them.
     """
     from .classify import _review_sort_key
 
     with_patch = sorted((f for f in files if f.get("patch")), key=_review_sort_key, reverse=True)
-    parts: list[str] = []
-    omitted: list[str] = []
+    headers = [f"### {one_line(f.get('filename', '?'))}\n" for f in with_patch]
+    # What a file needs to be shown at all: its header, its separator and the
+    # start of its diff (all of it, when it is shorter than the minimum).
+    floors = [
+        len(h) + 2 + min(len(f.get("patch") or ""), _MIN_DIFF_SHARE)
+        for f, h in zip(with_patch, headers, strict=True)
+    ]
     # Room for the "not shown" note, so the excerpt stays within budget.
-    left = budget - 260 if len(with_patch) * _MIN_DIFF_SHARE > budget else budget
-    for i, f in enumerate(with_patch):
-        header = f"### {one_line(f.get('filename', '?'))}\n"
-        share = left // (len(with_patch) - i) - len(header) - 2
-        if share < _MIN_DIFF_SHARE:
-            omitted.append(one_line(f.get("filename", "?")))
-            continue
+    left = budget if sum(floors) <= budget else budget - 260
+    kept: list[int] = []
+    omitted: list[str] = []
+    need = 0
+    for i, floor in enumerate(floors):
+        if need + floor <= left:
+            kept.append(i)
+            need += floor
+        else:
+            omitted.append(one_line(with_patch[i].get("filename", "?")))
+    parts: list[str] = []
+    for pos, i in enumerate(kept):
+        f, header = with_patch[i], headers[i]
+        # Its own minimum plus an even part of what the minimums leave over;
+        # what a short diff does not use passes on to the files after it.
+        surplus = max(left - sum(floors[j] for j in kept[pos:]), 0)
+        share = floors[i] - len(header) - 2 + surplus // (len(kept) - pos)
         patch = f.get("patch") or ""
         body = patch[:share]
         if len(patch) > share:
@@ -103,11 +126,20 @@ def _summary_section(text: str) -> str:
 # was load-tested, benchmarked or that its tests pass, so a sentence making
 # one is the model's invention however plausible it reads.
 _UNPROVABLE = re.compile(
-    r"\b(load[- ]?test\w*|stress[- ]?test\w*|benchmark\w*|\d+\s*k?\s*rps|"
+    r"\b(\d+\s*k?\s*rps|"
     r"(all|the)\s+tests\s+pass\w*|tests?\s+(are\s+)?(all\s+)?passing|"
     r"verified\s+in\s+(production|staging)|tested\s+(manually|locally|in\s+staging))\b",
     re.I,
 )
+# Benchmarks and load tests are work a diff CAN show — as files. The words
+# were unprovable outright, so "Adds a benchmark for the parser in
+# benchmarks/bench_parse.py" was dropped from a PR that adds exactly that.
+_PERF_CLAIM = re.compile(r"\b(load[- ]?test\w*|stress[- ]?test\w*|benchmark\w*)\b", re.I)
+_PERF_FILE = re.compile(r"bench|load[_-]?test|stress|locust|perf", re.I)
+# Technology names spelt like files: "Node.js" matched the path pattern, was
+# not a file of the PR, and took the whole sentence with it.
+from app.ai.hallucination import TECH_NAME as _TECH_NAME  # noqa: E402
+
 _TEST_CLAIM = re.compile(
     r"\b(unit\s+tests?|tests?\s+(added|for|covering)|adds?\s+tests?|test\s+coverage|with\s+(full\s+)?tests)\b",
     re.I,
@@ -178,6 +210,7 @@ def grounded_sentences(text: str, files: list, seen: set[str] | None = None) -> 
     diff_text = "\n".join(str(f.get("patch") or "") for f in files if isinstance(f, dict))
     has_tests = any(_is_test_file(n) for n in names)
     has_migration = any("migration" in n.lower() or n.lower().endswith(".sql") for n in names)
+    has_perf = any(_PERF_FILE.search(n) for n in names)
 
     def known(token: str) -> bool:
         return any(n == token or n.endswith("/" + token.lstrip("./")) for n in names)
@@ -186,7 +219,7 @@ def grounded_sentences(text: str, files: list, seen: set[str] | None = None) -> 
         return seen is None or any(n == token or n.endswith("/" + token.lstrip("./")) for n in seen)
 
     def grounded(sentence: str) -> bool:
-        paths = _PATH_TOKEN.findall(sentence)
+        paths = [t for t in _PATH_TOKEN.findall(sentence) if known(t) or not _TECH_NAME.match(t)]
         if not all(known(t) for t in paths):
             return False
         # A file in the PR whose diff the model was NOT shown: it cannot know
@@ -200,6 +233,8 @@ def grounded_sentences(text: str, files: list, seen: set[str] | None = None) -> 
         if not all(i in diff_text or known(i) for i in idents):
             return False
         if _UNPROVABLE.search(sentence):
+            return False
+        if _PERF_CLAIM.search(sentence) and not has_perf:
             return False
         if _TEST_CLAIM.search(sentence) and not has_tests:
             return False
@@ -426,7 +461,9 @@ Return JSON:
     focus_items = "\n".join(f"- {f}" for f in (r.get("review_focus") or [])[:3] if str(f).strip())
     confidence_note = result.get("confidence_note", "")
     reason = str(r.get("risk_reason") or "").strip()
-    suggested = str(r.get("suggested_title") or "").strip()
+    # One line: the model's title went into the PR title and a ``` fence as
+    # it came, newlines and backticks included.
+    suggested = " ".join(str(r.get("suggested_title") or "").split())[:200].replace("`", "'")
 
     # Only what the model actually answered. Empty headings and a "Reason:"
     # with nothing after it were rendered when a field was missing — and a
@@ -462,8 +499,8 @@ Return JSON:
     if apply_metadata and result["auto_apply"]:
         payload: dict = {}
 
-        if r.get("suggested_title") and check_pr_title_update(pr, config).passed:
-            payload["title"] = r["suggested_title"]
+        if suggested and check_pr_title_update(pr, config).passed:
+            payload["title"] = suggested
 
         description = grounded_description(r.get("description", ""), files)
         if description and check_pr_description_update(pr, config).passed:
@@ -511,7 +548,7 @@ Return JSON:
         # the recorded risk auto-merge checks.
         if r.get("risk_measured", True) or floor != "low":
             record_pr_risk(
-                repo, pr_number, pr.get("head", {}).get("sha", ""), r.get("risk_level", "")
+                repo, pr_number, (pr.get("head") or {}).get("sha", ""), r.get("risk_level", "")
             )
     except Exception as e:
         log.debug(f"record_pr_risk skipped: {e}")

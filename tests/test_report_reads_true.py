@@ -13,6 +13,7 @@ Both from the report the bot posted on PR #114 (244 files):
   characters and the suggested test at 80, mid-word.
 """
 
+import contextlib
 from unittest.mock import MagicMock, patch
 
 from app.handlers.pull_request import analysis
@@ -69,11 +70,11 @@ class TestTheSummaryDescribesOnlyWhatItSaw:
             return "This PR changes code.", MagicMock()
 
         pr = {"title": "t", "body": "", "user": {"login": "u"}, "base": {"ref": "main"}}
-        with patch.object(analysis.router, "ask_text", side_effect=ask):
-            try:
-                analysis._build_pr_summary(pr, "o/r", 1, files, "t", MagicMock(), MagicMock())
-            except Exception:
-                pass
+        with (
+            patch.object(analysis.router, "ask_text", side_effect=ask),
+            contextlib.suppress(Exception),
+        ):
+            analysis._build_pr_summary(pr, "o/r", 1, files, "t", MagicMock(), MagicMock())
         p = seen_prompt["p"]
         assert "app/ai/gatekeeper.py" in p, "the file list stopped at ten names"
         assert "You were shown the diff of" in p
@@ -210,10 +211,8 @@ class TestACutDiffSaysSo:
                 lambda: analysis._analyze_pr(pr, "o/r", 1, self._files(), "t", MagicMock(), MagicMock(), "", MagicMock()),
                 lambda: analysis._build_pr_summary(pr, "o/r", 1, self._files(), "t", MagicMock(), MagicMock()),
             ):
-                try:
+                with contextlib.suppress(RuntimeError):
                     call()
-                except RuntimeError:
-                    pass
         assert len(prompts) == 2
         assert all("the code goes on" in p for p in prompts)
 
@@ -248,19 +247,19 @@ class TestAnOlderPushDoesNotOverwriteTheReport:
             "pull_request": {"number": 7, "title": "t", "body": "", "user": {"login": "u"},
                              "head": {"sha": "old111"}, "base": {"ref": "main"}},
         }
-        with patch.object(prh, "get_installation_token", return_value="t"), \
-             patch.object(prh, "load_config", return_value=Config({})), \
-             patch.object(prh, "gh_get", side_effect=gh_get), \
-             patch("app.github.helpers.pr_files", return_value=self.FILES), \
-             patch("app.ai.gatekeeper.is_substantive", return_value=(True, "")), \
-             patch("app.ai.router.router.ask", side_effect=ask), \
-             patch("app.ai.router.router.ask_text", side_effect=lambda *a, **k: ("Adds y.", MagicMock())), \
-             patch.object(prh, "update_sticky_if_present", side_effect=lambda *a: written.append(a) or {"id": 1}), \
-             patch.object(prh, "upsert_sticky", side_effect=lambda *a: written.append(a) or {"id": 1}):
-            try:
-                prh.handle(payload)
-            except Exception:
-                pass
+        with (
+            patch.object(prh, "get_installation_token", return_value="t"),
+            patch.object(prh, "load_config", return_value=Config({})),
+            patch.object(prh, "gh_get", side_effect=gh_get),
+            patch("app.github.helpers.pr_files", return_value=self.FILES),
+            patch("app.ai.gatekeeper.is_substantive", return_value=(True, "")),
+            patch("app.ai.router.router.ask", side_effect=ask),
+            patch("app.ai.router.router.ask_text", side_effect=lambda *a, **k: ("Adds y.", MagicMock())),
+            patch.object(prh, "update_sticky_if_present", side_effect=lambda *a: written.append(a) or {"id": 1}),
+            patch.object(prh, "upsert_sticky", side_effect=lambda *a: written.append(a) or {"id": 1}),
+            contextlib.suppress(Exception),
+        ):
+            prh.handle(payload)
         return written, asked
 
     def test_a_superseded_event_spends_nothing_and_writes_nothing(self):
@@ -312,11 +311,12 @@ class TestTheReviewHasRoomToAnswer:
         files = [_file("app/x.py", 5)]
         cfg = MagicMock()
         cfg.get.side_effect = lambda *a, **k: k.get("default")
-        with patch.object(review.router, "ask", side_effect=ask), patch.object(
+        with (
+            patch.object(review.router, "ask", side_effect=ask),
+            patch.object(
             review, "gh_get", side_effect=RuntimeError("no network")
+        ),
+            contextlib.suppress(RuntimeError),
         ):
-            try:
-                review._review_code({"head": {"sha": "s"}}, "o/r", 1, files, "t", cfg, ConfidenceGate(None), "", MagicMock())
-            except RuntimeError:
-                pass
+            review._review_code({"head": {"sha": "s"}}, "o/r", 1, files, "t", cfg, ConfidenceGate(None), "", MagicMock())
         assert seen.get("max_tokens") == review.REVIEW_MAX_TOKENS > 1500

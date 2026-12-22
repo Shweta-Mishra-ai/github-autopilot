@@ -27,6 +27,14 @@ log = logging.getLogger(__name__)
 
 # ── Cache (5-minute TTL, thread-safe) ────────────────────────────────────────
 _config_cache: dict[str, tuple] = {}  # {repo: (Config, timestamp)}
+# A ceiling on entries, whatever the traffic. The TTL alone bounded this cache
+# by throughput only: expired entries are freed at most every
+# _CONFIG_PRUNE_INTERVAL, so it held up to two TTLs' worth of distinct repos.
+# On a running server at ~21 events/s it grew for ten minutes, to 12,850
+# entries (about 2.8 KB each, 35.7 MB), before pruning began to free them.
+# Past the ceiling the entry fetched longest ago goes; it is the next to
+# expire anyway.
+_CONFIG_CACHE_MAX = 2000
 # The last config that parsed, per repo: this process's copy, for when Redis
 # cannot be read. Bounded.
 _good_local: dict = {}
@@ -540,7 +548,12 @@ def load_config(repo: str, token: str) -> Config:
     with _config_lock:
         done = _config_fetching.pop(repo, None)
         _prune_config_cache(now)
+        # Re-inserted, not updated in place, so the dict's order is the order
+        # entries were fetched in and its first entry is the one the cap drops.
+        _config_cache.pop(repo, None)
         _config_cache[repo] = (config, cached_at)
+        while len(_config_cache) > _CONFIG_CACHE_MAX:
+            del _config_cache[next(iter(_config_cache))]
     if done is not None:
         done.set()
 

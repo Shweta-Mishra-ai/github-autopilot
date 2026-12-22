@@ -21,6 +21,7 @@ tests is a guard that can be deleted or broken without anyone noticing, so it
 is tested here.
 """
 
+import contextlib
 import socket
 
 import pytest
@@ -59,10 +60,8 @@ class TestTheGuardIsActive:
     def test_a_swallowed_attempt_is_still_recorded(self, no_real_network):
         """The app catches broad exceptions on its network paths. An attempt
         it swallowed must still fail the test, at teardown."""
-        try:
+        with contextlib.suppress(Exception):  # what the app does
             socket.create_connection(("api.github.com", 443), timeout=1)
-        except Exception:  # what the app does
-            pass
         assert no_real_network == ["api.github.com"]
         no_real_network.clear()
 

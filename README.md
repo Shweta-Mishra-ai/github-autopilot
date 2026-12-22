@@ -294,11 +294,11 @@ Reported cost in local mode is always `0`.
 <!-- autopilot:stats:start -->
 | | |
 |---|---|
-| Modules | 106 |
-| Lines of code | 30,018 |
+| Modules | 107 |
+| Lines of code | 31,289 |
 | Slash commands | 27 |
 | MCP tools | 9 |
-| Internal imports | 436 |
+| Internal imports | 417 |
 <!-- autopilot:stats:end -->
 
 <sub>Regenerated from the code by CI — see [managed README sections](#managed-readme-sections).</sub>
@@ -412,7 +412,7 @@ graph LR
     ai["ai<br/>16 modules"]
     core["core<br/>29 modules"]
     github["github<br/>10 modules"]
-    handlers["handlers<br/>31 modules"]
+    handlers["handlers<br/>32 modules"]
     intelligence["intelligence<br/>5 modules"]
     mcp["mcp<br/>4 modules"]
     other["other<br/>6 modules"]
@@ -678,12 +678,13 @@ green.
 Every release, with the reasoning behind each change:
 **[CHANGELOG.md](CHANGELOG.md)**.
 
-Latest is **v7.2.0**, a full-codebase audit. Seven commands were silently
-refusing to run, the secret scanner reported its own ruleset as a leak, an
-unauthenticated request could exhaust memory before being rejected, and several
-features had been written, tested, merged and then never wired to anything. All
-fixed, each with a structural gate so the class of defect fails the build rather
-than shipping quietly.
+Latest is **v7.3.0**. Its theme is reports that claimed more than they had
+checked: `/security` and `/secfull` reported clean results for files and
+repositories they never read, pull requests over 30 files were reviewed in part
+and reported whole, a review score of 0/10 was published as 8/10, and
+credentials went to the model provider while the diffs around them were
+garbled. Each changelog entry names the failure, why nothing saw it, and what
+now makes it visible.
 
 Upgrading from V6? **[docs/MIGRATING.md](docs/MIGRATING.md)** — V7 changed three
 visible behaviours: one sticky pull request comment instead of six, secret

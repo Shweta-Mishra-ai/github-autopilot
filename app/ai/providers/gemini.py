@@ -48,6 +48,21 @@ def gemini_model() -> str:
     return os.environ.get(GEMINI_MODEL_ENV, "").strip() or DEFAULT_GEMINI_MODEL
 
 
+# finishReason values that mean "refused for its content", not "broken".
+_BLOCK_REASONS = frozenset(
+    {"SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY"}
+)
+
+
+def _blocked_reason(data: dict, candidate: dict) -> str:
+    """The provider's reason for refusing this prompt, or "" when it did not."""
+    feedback = data.get("promptFeedback") or {}
+    if feedback.get("blockReason"):
+        return str(feedback["blockReason"])
+    reason = str(candidate.get("finishReason") or "").upper()
+    return reason if reason in _BLOCK_REASONS else ""
+
+
 def _gemini_url(model: str) -> str:
     return f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
@@ -191,10 +206,35 @@ class GeminiProvider(LLMProvider):
             # Checked before the text: a candidate stopped at MAX_TOKENS can
             # carry no parts at all, which was charged to the circuit as a
             # malformed response.
-            cut = was_cut_off(((data.get("candidates") or [{}])[0] or {}).get("finishReason"))
+            candidate = (data.get("candidates") or [{}])[0] or {}
+            cut = was_cut_off(candidate.get("finishReason"))
+
+            # A content block is an answer about THIS prompt, not an outage:
+            # Google returns 200 with no parts (or no candidates at all, with
+            # promptFeedback.blockReason). It used to fall into the KeyError
+            # below and count against the breaker, so three PRs touching
+            # exploit-looking code opened the circuit for every task. The
+            # breaker is left alone; the router moves on to the next provider.
+            blocked = _blocked_reason(data, candidate)
+            if blocked and not cut:
+                log.warning(f"gemini.content_blocked reason={blocked} model={model}")
+                return LLMResponse(
+                    text="",
+                    provider="gemini",
+                    model=model,
+                    error=f"Content blocked by the provider ({blocked})",
+                )
+
             try:
-                text = "" if cut else data["candidates"][0]["content"]["parts"][0]["text"]
-            except (KeyError, IndexError) as exc:
+                # Every text part, in order: an answer can arrive split across
+                # parts, and reading parts[0] alone returned half a JSON object.
+                # Thought summaries are not the answer.
+                parts = candidate["content"]["parts"] if not cut else []
+                texts = [p["text"] for p in parts if "text" in p and not p.get("thought")]
+                if not cut and not texts:
+                    raise KeyError("text")
+                text = "".join(texts)
+            except (KeyError, IndexError, TypeError) as exc:
                 breaker.record_failure("bad_response_format")
                 return LLMResponse(
                     text="",

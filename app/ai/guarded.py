@@ -134,6 +134,16 @@ def guarded_ask(
             ),
         )
 
+    # The call never reached a model, or failed: say which. These all came
+    # out as "unparseable", so a spent daily budget and an input refused as
+    # an injection were both reported as "the model returned a response that
+    # could not be parsed — please retry", and retrying fixes neither.
+    why = payload.get("_reason") if isinstance(payload, dict) else None
+    if why in ("budget", "input_rejected", "error"):
+        return (
+            {"_degraded": True, "_reason": why, "message": str(payload.get("error") or "")},
+            HallucinationResult(confidence=0.0, warnings=[why], is_acceptable=False),
+        )
     if is_unusable(payload):
         log.warning(f"guarded.unusable_payload task={task} type={response_type}")
         return (
@@ -213,6 +223,24 @@ def degraded_comment(payload: dict, what: str = "analysis") -> str:
             f"All model providers are currently down (earliest retry ~{retry}s). "
             f"No {what} was produced.\n\n"
             "> Please try again shortly. If it persists, `/health` shows each provider's state."
+        )
+
+    if reason == "budget":
+        return (
+            f"## ⚠️ {what.capitalize()} Not Run\n\n"
+            f"{payload.get('message') or 'Today’s AI budget for this repository is spent.'} "
+            f"No {what} was produced."
+        )
+    if reason == "input_rejected":
+        return (
+            f"## ⚠️ {what.capitalize()} Refused\n\n"
+            "The input contains text matching a prompt-injection pattern, so it was not "
+            f"sent to the model and no {what} was produced. Please review it manually."
+        )
+    if reason == "error":
+        return (
+            f"## ⚠️ {what.capitalize()} Failed\n\n"
+            f"The request to the model failed, so no {what} was produced. Please retry."
         )
 
     if reason == "unparseable":

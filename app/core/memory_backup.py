@@ -120,7 +120,7 @@ def import_encrypted(token: bytes, overwrite: bool = True) -> int:
     if not overwrite:
         return _merge_encrypted(token)
     from app.core.redis_client import get_redis
-    from app.intelligence.memory import _key, _index_repo
+    from app.intelligence.memory import replace_items
 
     plaintext = _fernet().decrypt(token)  # raises on wrong key / tamper
     envelope = json.loads(plaintext)
@@ -129,13 +129,10 @@ def import_encrypted(token: bytes, overwrite: bool = True) -> int:
     r = get_redis()
     restored = 0
     for repo, items in repos.items():
-        key = _key(repo)
-        if overwrite:
-            r.delete(key)
-        # items are newest-first; re-lpush in reverse so order is preserved.
-        for raw in reversed(items):
-            r.lpush(key, raw)
-        _index_repo(r, repo)
+        # Newest first, capped, deduplicated, with the dedup index rebuilt to
+        # match: see memory.replace_items for what writing the list directly
+        # used to leave behind.
+        replace_items(r, repo, list(items or []))
         restored += 1
     log.info(f"memory_backup.imported repos={restored}")
     return restored
@@ -143,28 +140,21 @@ def import_encrypted(token: bytes, overwrite: bool = True) -> int:
 
 def _merge_encrypted(token: bytes) -> int:
     """import_encrypted(overwrite=False). Never deletes an item already held."""
-    import hashlib
-
     from app.core.redis_client import get_redis
-    from app.intelligence.memory import MEMORY_MAX_ITEMS, MemoryItem, _hash_key, _index_repo, _key
+    from app.intelligence.memory import _key, replace_items
 
     envelope = json.loads(_fernet().decrypt(token))
     r = get_redis()
     merged_repos = 0
     for repo, items in (envelope.get("repos") or {}).items():
-        key = _key(repo)
-        current = [x.decode() if isinstance(x, bytes) else x for x in (r.lrange(key, 0, -1) or [])]
-        held = set(current)
-        combined = (current + [x for x in items if x not in held])[:MEMORY_MAX_ITEMS]
-        r.delete(key)
-        for raw in reversed(combined):  # newest-first, as remember() keeps it
-            r.lpush(key, raw)
-        # The write-dedup index, so a restored memory is not stored twice.
-        for raw in combined:
-            item = MemoryItem.from_json(raw)
-            if item and item.text:
-                r.sadd(_hash_key(repo), hashlib.sha256(item.text.encode()).hexdigest()[:16])
-        _index_repo(r, repo)
+        current = [
+            x.decode() if isinstance(x, bytes) else x for x in (r.lrange(_key(repo), 0, -1) or [])
+        ]
+        # What is held comes first, so the cap drops backup items before
+        # current ones; replace_items also drops a backup item whose TEXT is
+        # already held under different metadata, which a raw-string compare
+        # let through as a second copy.
+        replace_items(r, repo, current + list(items or []))
         merged_repos += 1
     log.info(f"memory_backup.merged repos={merged_repos}")
     return merged_repos

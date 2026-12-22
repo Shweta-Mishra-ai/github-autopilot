@@ -19,6 +19,7 @@ import re
 import math
 import logging
 from dataclasses import dataclass
+from typing import NamedTuple
 
 log = logging.getLogger(__name__)
 
@@ -304,6 +305,12 @@ PROSE_FILE_PATTERNS = [
     r"README",
     r"CHANGELOG",
     r"CONTRIBUTING",
+    # Translation catalogs. Every UI has a "password" string, and in a catalog
+    # its value is the label in another language (`"password": "Mot de passe
+    # oublié ?"`), which the keyword patterns reported as a hardcoded password.
+    # A pasted vendor-prefixed token in one is still found.
+    r"(^|/)(locales?|i18n|l10n|translations?|lang)/",
+    r"\.(po|pot|xlf|xliff|strings)$",
 ]
 
 # Kept as the union so anything reading this name still sees every excluded
@@ -388,15 +395,57 @@ def _entropy_ratio(s: str) -> float:
     return _entropy(s) / ceiling
 
 
+_SEQUENCE = "0123456789abcdefghijklmnopqrstuvwxyz"
+_SEQUENCE_NEXT = dict(zip(_SEQUENCE, _SEQUENCE[1:], strict=False))
+# Share of adjacent pairs that step through 0-9a-z, above which a string was
+# typed as a run, and the shortest string judged. A random hex pair steps by
+# chance one time in eight, so both bounds are set from measurement: over a
+# million random strings of each credential alphabet at every length from 12
+# to 64, none reached them except strings of digits alone, which are not judged
+# (tests/test_enhanced_secrets.py re-checks this).
+SEQUENCE_SHARE = 0.75
+SEQUENCE_MIN_CHARS = 12
+
+
+def _is_typed_sequence(s: str) -> bool:
+    """
+    True for `1234567890abcdef`, `abcdefghijklmnop`, `0123456789abcdef0123…`.
+
+    The entropy ratio is measured against the characters the string uses, so
+    a run that uses each of its characters once scores a perfect 1.0, and
+    these read as key material. `TEST_TOKEN = "test-token-1234567890abcdef"`
+    was reported as a token — its `test-` prefix was ignored because the run
+    looked random — and so was a 37-character hex run as a Cloudflare key.
+    """
+    t = s.lower()
+    # Digits alone step by chance one pair in five, often enough that a random
+    # numeric secret could read as a run (2 in a million measured). Never
+    # judged: a missed secret costs more than a reported placeholder.
+    if len(t) < SEQUENCE_MIN_CHARS or t.isdigit():
+        return False
+    pairs = len(t) - 1
+    steps = sum(
+        1
+        for a, b in zip(t, t[1:], strict=False)
+        if _SEQUENCE_NEXT.get(a) == b or _SEQUENCE_NEXT.get(b) == a
+    )
+    return steps / pairs >= SEQUENCE_SHARE
+
+
 def _looks_random(s: str) -> bool:
     """
     True when `s` is as close to random as its length and alphabet allow.
 
     The distinct-character floor is load-bearing: "abcabcabcabc" has a perfect
     entropy ratio (it uses its 3-symbol alphabet uniformly) but is obviously
-    not a credential. Requiring breadth as well as uniformity rejects it.
+    not a credential. Requiring breadth as well as uniformity rejects it, and
+    a run typed along the keyboard's digits and letters is rejected too.
     """
-    return len(set(s)) >= MIN_DISTINCT_CHARS and _entropy_ratio(s) >= ENTROPY_RATIO_THRESHOLD
+    return (
+        len(set(s)) >= MIN_DISTINCT_CHARS
+        and _entropy_ratio(s) >= ENTROPY_RATIO_THRESHOLD
+        and not _is_typed_sequence(s)
+    )
 
 
 def _redact(matched: str) -> str:
@@ -807,7 +856,11 @@ def _is_false_positive(value: str, word_rules: bool = True) -> bool:
     return word_rules and not has_material and _has_placeholder_word(value)
 
 
-_STRING_LITERAL = re.compile(r"""(['"])(?:\\.|(?!\1).)*\1""")
+# The two branches must not overlap: with `(?!\1).` a backslash could be read
+# by either branch, so an unclosed string full of escapes (escaped JSON is
+# common) had 2**n ways to fail -- 0.6 s at 22 escapes, hours at 40, and the
+# whole scan stalled on one line. `[^\\\n]` leaves backslashes to `\\.` alone.
+_STRING_LITERAL = re.compile(r"""(['"])(?:\\.|(?!\1)[^\\\n])*\1""")
 
 
 def _is_test_line(line: str) -> bool:
@@ -932,16 +985,109 @@ def scan_diff(diff: str, file_path: str = "") -> list[SecretFinding]:
     characters. Those are reported wherever they appear. A placeholder in a
     tutorial still is not, because a placeholder does not carry a real prefix.
     """
+    findings: list[SecretFinding] = []
+    for hit in _iter_hits(diff, file_path, dedupe=True):
+        findings.append(
+            SecretFinding(
+                pattern_name=hit.name,
+                line_number=hit.file_line,
+                severity=hit.severity,
+                redacted_match=_redact(hit.matched),
+                file_path=file_path,
+                entropy=hit.entropy,
+                confidence=hit.confidence,
+            )
+        )
+        if hit.confidence == "high":
+            log.warning(
+                f"secret.detected pattern={hit.name} severity={hit.severity} "
+                f"line={hit.file_line} file={file_path or 'unknown'}"
+            )
+    return findings
+
+
+class SecretMatch(NamedTuple):
+    """
+    One credential on one added line, as the scanner matched it.
+
+    `matched` IS the credential (or the keyword and credential together). It
+    exists for masking text before it leaves the deployment and must never be
+    logged, stored or shown: SecretFinding, which carries only a redacted
+    form, is the reporting type.
+    """
+
+    position: int  # 1-based line of the scanned text
+    file_line: int  # line in the new file (the position, without a hunk header)
+    name: str
+    severity: str
+    matched: str
+    confidence: str
+    entropy: float
+    # "token": the match is the credential (a vendor prefix, a JWT, an
+    # unclassified high-entropy string). "keyword": the match also holds the
+    # key name or keyword that identified it (`password = "…"`, a connection
+    # string's `scheme://user:`), so only part of it is secret. "pem": a
+    # private-key header; the key itself is on the lines after it.
+    kind: str
+
+
+def secret_matches(diff: str, file_path: str = "") -> list[SecretMatch]:
+    """
+    Every credential on every added line of `diff` — a value repeated on later
+    lines is returned for each of them.
+
+    scan_diff() reports a value once per diff, which is right for a report and
+    wrong for masking: a key pasted on two lines was masked on the first and
+    sent to the model provider as it was on the second. For masking only; see
+    SecretMatch.
+    """
+    return list(_iter_hits(diff, file_path, dedupe=False))
+
+
+def _one_per_credential(hits: list[tuple[tuple[int, int], "SecretMatch"]]) -> list["SecretMatch"]:
+    """
+    Drop a keyword match that wholly contains a token match on the same line,
+    or that overlaps a keyword match already kept.
+
+    `token: "eyJ…"` is one credential, and it was reported twice — as a
+    Generic Token and as a JWT — so a report listed two findings for one
+    value. The token pattern names what the credential is; the keyword match
+    around it adds nothing. Only for reporting: masking keeps every match.
+    """
+    tokens = [span for span, h in hits if h.kind == "token"]
+    kept: list[SecretMatch] = []
+    kept_keyword: list[tuple[int, int]] = []
+    for span, h in hits:
+        if h.kind == "keyword":
+            if any(span[0] <= t0 and t1 <= span[1] for t0, t1 in tokens):
+                continue
+            # Two keyword patterns over one value (`API_TOKEN = "<64 hex>"` is
+            # both a Hex Token and a Generic Token). PATTERNS lists the more
+            # specific first, so the first one kept names it.
+            if any(span[0] < k1 and k0 < span[1] for k0, k1 in kept_keyword):
+                continue
+            kept_keyword.append(span)
+        kept.append(h)
+    return kept
+
+
+def _iter_hits(diff: str, file_path: str, dedupe: bool):
+    """
+    The scan itself, shared by scan_diff() and secret_matches(). `dedupe`
+    skips a value already matched earlier in the diff.
+    """
     if is_example_path(file_path):
         log.debug(f"secret_scan.skipped_example_file path={file_path}")
-        return []
+        return
 
     low_signal = is_prose_path(file_path)
     if low_signal:
         log.debug(f"secret_scan.high_specificity_only path={file_path}")
 
-    findings: list[SecretFinding] = []
     seen_matches: set[str] = set()  # Deduplicate within same diff
+    # New-file lines that already hold a finding. The unclassified-entropy
+    # pass below skips them.
+    found_on: set[int] = set()
     lines = diff.split("\n")  # "\n" only — see patch_parser.diff_lines
     file_lines = _new_file_line_numbers(lines)
 
@@ -958,6 +1104,7 @@ def scan_diff(diff: str, file_path: str = "") -> list[SecretFinding]:
         # reported. A comment is not evidence about a vendor-prefixed token;
         # it only discounts the weak, keyword-anchored patterns below.
         test_line = _is_test_line(content)
+        line_hits: list[tuple[tuple[int, int], SecretMatch]] = []
 
         # ── Pattern matching ──────────────────────────────────────────────
         for name, pattern, severity, entropy_required in PATTERNS:
@@ -975,7 +1122,7 @@ def scan_diff(diff: str, file_path: str = "") -> list[SecretFinding]:
             matched = match.group(0)
 
             # Skip duplicates within same diff
-            if matched in seen_matches:
+            if dedupe and matched in seen_matches:
                 continue
 
             if name == "Connection String" and _connection_password_is_placeholder(matched):
@@ -1010,22 +1157,32 @@ def scan_diff(diff: str, file_path: str = "") -> list[SecretFinding]:
                 if not _looks_random(check_str):
                     continue  # Not random enough → placeholder or example
 
-            seen_matches.add(matched)
-            findings.append(
-                SecretFinding(
-                    pattern_name=name,
-                    line_number=file_lines[lineno - 1],
-                    severity=severity,
-                    redacted_match=_redact(matched),
-                    file_path=file_path,
-                    entropy=_entropy(matched),
-                    confidence="high",
+            if _PEM_HEADER_RE.fullmatch(matched):
+                kind = "pem"
+            elif entropy_required or name == "Connection String":
+                kind = "keyword"
+            else:
+                kind = "token"
+            line_hits.append(
+                (
+                    match.span(),
+                    SecretMatch(
+                        position=lineno,
+                        file_line=file_lines[lineno - 1],
+                        name=name,
+                        severity=severity,
+                        matched=matched,
+                        confidence="high",
+                        entropy=_entropy(matched),
+                        kind=kind,
+                    ),
                 )
             )
-            log.warning(
-                f"secret.detected pattern={name} severity={severity} "
-                f"line={file_lines[lineno - 1]} file={file_path or 'unknown'}"
-            )
+
+        for hit in _one_per_credential(line_hits) if dedupe else [h for _, h in line_hits]:
+            seen_matches.add(hit.matched)
+            found_on.add(hit.file_line)
+            yield hit
 
         # ── Entropy-only detection (catch novel secrets) ──────────────────
         #
@@ -1036,11 +1193,11 @@ def scan_diff(diff: str, file_path: str = "") -> list[SecretFinding]:
         # source of noise these paths were excluded for, so it is the one
         # detector that stays off there while the identifiable patterns above
         # keep running.
-        line_matched = any(f.line_number == file_lines[lineno - 1] for f in findings)
+        line_matched = file_lines[lineno - 1] in found_on
         if not line_matched and not low_signal and not test_line:
             tokens = re.findall(r"['\"]([a-zA-Z0-9+/=_\-]{20,})['\"]", content)
             for token in tokens:
-                if token in seen_matches:
+                if dedupe and token in seen_matches:
                     continue
                 if _is_false_positive(token):
                     continue
@@ -1054,21 +1211,23 @@ def scan_diff(diff: str, file_path: str = "") -> list[SecretFinding]:
                 # a real credential with no recognisable prefix and only 16
                 # distinct characters is not something this heuristic should be
                 # guessing at anyway.
-                if len(set(token)) >= 20 and _entropy_ratio(token) >= 0.95:
+                if (
+                    len(set(token)) >= 20
+                    and _entropy_ratio(token) >= 0.95
+                    and not _is_typed_sequence(token)
+                ):
                     seen_matches.add(token)
-                    findings.append(
-                        SecretFinding(
-                            pattern_name="High Entropy String (unclassified)",
-                            line_number=file_lines[lineno - 1],
-                            severity="medium",
-                            redacted_match=_redact(token),
-                            file_path=file_path,
-                            entropy=round(_entropy(token), 2),
-                            confidence="medium",
-                        )
+                    found_on.add(file_lines[lineno - 1])
+                    yield SecretMatch(
+                        position=lineno,
+                        file_line=file_lines[lineno - 1],
+                        name="High Entropy String (unclassified)",
+                        severity="medium",
+                        matched=token,
+                        confidence="medium",
+                        entropy=round(_entropy(token), 2),
+                        kind="token",
                     )
-
-    return findings
 
 
 def format_findings(findings: list[SecretFinding], repo: str) -> str:

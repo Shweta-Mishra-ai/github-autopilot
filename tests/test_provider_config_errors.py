@@ -512,8 +512,6 @@ class TestAThrottleIsNotAnOutage:
     def test_the_bound_is_configurable(self):
         import importlib
 
-        from app.ai.providers import groq as groq_mod
-
         from app.ai.providers import base as base_mod
 
         assert base_mod.MAX_THROTTLE_WAIT_SECONDS > 0

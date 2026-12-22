@@ -11,6 +11,7 @@ import hashlib
 import json
 import logging
 import time
+from contextlib import contextmanager
 from dataclasses import asdict
 from unittest.mock import MagicMock, patch
 
@@ -278,8 +279,9 @@ def tokens(monkeypatch):
     auth.clear_token_cache()
 
 
-def _fetch_tokens(auth, installation_ids) -> list:
-    """get_installation_token for each id. Returns the token requests made."""
+@contextmanager
+def _token_endpoint():
+    """GitHub's token exchange, answered locally. Yields the requests made."""
     posts = []
 
     def post(url, **kw):
@@ -293,6 +295,12 @@ def _fetch_tokens(auth, installation_ids) -> list:
         patch("app.github.auth.requests.post", side_effect=post),
         patch("app.github.auth.get_jwt", return_value="jwt"),
     ):
+        yield posts
+
+
+def _fetch_tokens(auth, installation_ids) -> list:
+    """get_installation_token for each id. Returns the token requests made."""
+    with _token_endpoint() as posts:
         for installation_id in installation_ids:
             assert auth.get_installation_token(installation_id)
     return posts
@@ -340,3 +348,52 @@ class TestTheTokenCacheFreesWhatItCannotUse:
         tokens._last_token_prune = time.time()  # just pruned
         _fetch_tokens(tokens, [2])
         assert 1 in tokens._token_cache, "pruned again immediately"
+
+
+class _OtherThreadsPrune:
+    """
+    Stands in for auth._cache_lock. Each time the lock is taken again after
+    being released, another thread is taken to have held it in between and
+    pruned `victim`, as a store over the ceiling or an expiry pass may do
+    whenever the lock is free.
+    """
+
+    def __init__(self, auth, victim):
+        self.auth, self.victim, self.taken = auth, victim, 0
+        self.real = auth._cache_lock
+
+    def __enter__(self):
+        self.real.acquire()
+        self.taken += 1
+        if self.taken > 1:
+            self.auth._token_cache.pop(self.victim, None)
+        return self
+
+    def __exit__(self, *exc):
+        self.real.release()
+        return False
+
+
+class TestPermissionsComeWithTheirToken:
+    """
+    get_installation_permissions got a token, released the lock, and looked
+    the installation up again for its permissions. A prune in between, which
+    the ceiling made possible, dropped the entry, and the answer was {}:
+    "unknown", for an installation whose permissions had just been sent.
+    """
+
+    def test_an_entry_pruned_after_its_token_was_read(self, tokens, monkeypatch):
+        _fetch_tokens(tokens, [7])
+        monkeypatch.setattr(tokens, "_cache_lock", _OtherThreadsPrune(tokens, victim=7))
+        assert tokens.get_installation_permissions(7) == {"issues": "write"}
+
+    def test_an_entry_pruned_as_soon_as_it_was_stored(self, tokens, monkeypatch):
+        monkeypatch.setattr(tokens, "_cache_lock", _OtherThreadsPrune(tokens, victim=7))
+        with _token_endpoint() as posts:
+            assert tokens.get_installation_permissions(7) == {"issues": "write"}
+        assert len(posts) == 1
+
+    def test_a_failed_exchange_is_still_unknown(self, tokens):
+        """Guard: {} means "could not ask", never "nothing granted"."""
+        with patch("app.github.auth.get_jwt", side_effect=RuntimeError("no key")):
+            assert tokens.get_installation_permissions(7) == {}

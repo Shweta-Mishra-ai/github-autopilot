@@ -854,8 +854,8 @@
       "id": "app.github.auth",
       "path": "app/github/auth.py",
       "layer": "github",
-      "loc": 238,
-      "functions": 8,
+      "loc": 255,
+      "functions": 9,
       "classes": 0,
       "is_package": false,
       "fan_in": 12,
@@ -3971,7 +3971,7 @@
   "stats": {
     "modules": 107,
     "edges": 417,
-    "total_loc": 31272,
+    "total_loc": 31289,
     "layers": [
       "ai",
       "core",
